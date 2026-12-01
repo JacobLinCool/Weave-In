@@ -39,11 +39,12 @@ function parseConfiguration(value: unknown): IceConfiguration {
     if (!entry || typeof entry !== 'object') throw invalid();
     const server = entry as Record<string, unknown>;
     const urls = typeof server.urls === 'string' ? [server.urls] : server.urls;
-    if (!Array.isArray(urls) || urls.length === 0 || urls.some((url) => typeof url !== 'string' || !/^(?:stun|stuns|turn|turns):[^\s]+$/.test(url))) throw invalid();
-    const relay = urls.some((url: string) => /^turns?:/.test(url));
+    if (!Array.isArray(urls) || urls.length === 0 || urls.some((url) => typeof url !== 'string' || !/^(?:stun|stuns|turn|turns):[^\s]+$/i.test(url))) throw invalid();
+    const normalizedUrls = urls.map((url: string) => url.replace(/^[^:]+/, (scheme) => scheme.toLowerCase()));
+    const relay = normalizedUrls.some((url) => /^turns?:/.test(url));
     if (relay && (typeof server.username !== 'string' || !server.username || typeof server.credential !== 'string' || !server.credential)) throw invalid();
     hasRelay ||= relay;
-    return relay ? { urls, username: server.username as string, credential: server.credential as string } : { urls };
+    return relay ? { urls: normalizedUrls, username: server.username as string, credential: server.credential as string } : { urls: normalizedUrls };
   });
   if (!hasRelay) throw invalid();
   return { iceServers, expiresAt: data.expiresAt };

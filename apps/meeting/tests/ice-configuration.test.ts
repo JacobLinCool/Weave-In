@@ -31,6 +31,22 @@ describe('meeting relay credential lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('normalizes only the ICE URL scheme for the browser', async () => {
+    const relay = { ...servers[0], urls: ['TURN:Relay.test:3478?transport=udp', 'TuRnS:Relay.test:443?transport=tcp'] };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ok: true, iceServers: [{ urls: 'STUN:Relay.test:3478' }, relay], expiresAt: Date.now() + HOUR,
+    })));
+    const ice = new MeetingIceConfiguration(vi.fn(), vi.fn());
+    try {
+      expect((await ice.get()).iceServers).toEqual([
+        { urls: ['stun:Relay.test:3478'] },
+        { ...relay, urls: ['turn:Relay.test:3478?transport=udp', 'turns:Relay.test:443?transport=tcp'] },
+      ]);
+    } finally {
+      ice.close();
+    }
+  });
+
   it('renews before expiry and publishes the replacement configuration', async () => {
     const fetch = vi.fn(async () => response());
     vi.stubGlobal('fetch', fetch);

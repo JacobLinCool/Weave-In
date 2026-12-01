@@ -3,6 +3,7 @@ import { evictDurableObject, runInDurableObject, SELF } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker, { issueTranscriptionToken, resolveTranscriptionProvider, type Env, type MeetingRoom } from '../worker';
 import type { ServerMessage } from '../src/protocol';
+import { requestTranscriptionToken } from '../src/transcription-token';
 
 interface ConnectedPeer {
   socket: WebSocket;
@@ -461,6 +462,35 @@ describe('transcription token endpoint', () => {
     );
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toEqual({ ok: false, code: 'TOKEN_SERVICE_UNAVAILABLE' });
+  });
+
+  it.each([
+    ['RATE_LIMIT_UNAVAILABLE', tokenEnv({ limit: async () => { throw new Error('limiter unavailable'); } }),
+      'Speech transcription is temporarily unavailable. Please try again.'],
+    ['TOKEN_SERVICE_UNAVAILABLE', tokenEnv(allowingRateLimiter(), { GEMINI_API_KEY: undefined }),
+      'Speech transcription is unavailable: no provider is configured.'],
+  ] as const)('uses the Worker error %s to show the correct client message', async (code, env, message) => {
+    const provision = vi.fn<typeof fetch>();
+    const response = await issueTranscriptionToken(tokenRequest(), env, provision);
+    expect(response.status).toBe(503);
+    await expect(response.clone().json()).resolves.toEqual({ ok: false, code });
+    expect(provision).not.toHaveBeenCalled();
+
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+    try {
+      await expect(requestTranscriptionToken()).rejects.toThrow(message);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it('shows a temporary transcription error when a 503 has no JSON error code', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Service unavailable', { status: 503 }));
+    try {
+      await expect(requestTranscriptionToken()).rejects.toThrow('Speech transcription is temporarily unavailable');
+    } finally {
+      fetch.mockRestore();
+    }
   });
 
   it('rejects cross-origin and rate-limited requests before provisioning', async () => {

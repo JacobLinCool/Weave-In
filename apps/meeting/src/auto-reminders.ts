@@ -1,5 +1,5 @@
 import type { MeetingLog, MeetingLogEntry } from './meeting-log';
-import type { PrivateNotices } from './private-notices';
+import { parsePrivateNotice, type PrivateNotices } from './private-notices';
 
 export type MonitorStatus = 'watching' | 'checking' | 'unavailable';
 interface MonitorState {
@@ -121,13 +121,18 @@ export class AutoReminders {
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(45000)]),
       });
       if (!response.ok) throw new Error('Analysis unavailable');
-      const result = (await response.json()) as { notice: unknown };
+      const result: unknown = await response.json();
       if (generation !== this.#generation || abort.signal.aborted) return;
+      if (!result || typeof result !== 'object' || !('notice' in result)) throw new Error('Invalid analysis response');
+      const { notice } = result;
       // A newer turn could answer the concern while the model was running. Re-evaluate it instead of showing stale advice.
       const changed = log.read(latest, 100).entries.some((r) => r.kind === 'transcript' && !r.agent);
-      if (!changed && result.notice) {
-        this.notices.show(result.notice, log, now);
-        this.#nextCheck = now + 120000;
+      if (notice !== null) {
+        if (changed) parsePrivateNotice(notice);
+        else {
+          this.notices.show(notice, log, now);
+          this.#nextCheck = now + 120000;
+        }
       }
       this.#cursor = latest;
       this.#publish('watching');
