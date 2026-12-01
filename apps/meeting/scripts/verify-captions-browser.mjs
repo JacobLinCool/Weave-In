@@ -294,34 +294,117 @@ function send(participant, text, final = false) {
   participant.service.at(-1).send(JSON.stringify({ serverContent: { [field]: { text } } }));
 }
 
-async function verifyTabKeys(page) {
+const tabGeometry = page => page.evaluate(() => {
+  const measure = el => {
+    const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+    const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+    // Native scrolling can round the focused panel's fractional edge to a whole pixel.
+    const rounding = el.matches('.side-panel__content') ? 1 : 0;
+    return {
+      label: el.getAttribute('aria-label') ?? (el.matches('button') ? el.textContent.trim() : el.className),
+      left, top, right, bottom,
+      inViewport: width > 0 && height > 0 && left >= -rounding && top >= -rounding &&
+        right <= innerWidth + rounding && bottom <= innerHeight + rounding,
+      hit: el.contains(hit),
+    };
+  };
+  const meeting = '.video-tile, .room-header button, .meeting-controls button, .side-panel__tabs, .side-panel__tabs button';
+  const active = document.activeElement;
+  const focus = measure(active);
+  const style = getComputedStyle(active);
+  const outlineWidth = parseFloat(style.outlineWidth);
+  const outlineEdge = outlineWidth + parseFloat(style.outlineOffset);
+  const outlineInViewport = style.outlineStyle !== 'none' && outlineWidth > 0 &&
+    focus.left >= outlineEdge && focus.top >= outlineEdge &&
+    focus.right + outlineEdge <= innerWidth && focus.bottom + outlineEdge <= innerHeight;
+  return {
+    scrollY, shellScroll: document.querySelector('.meeting-shell').scrollTop,
+    meeting: [...document.querySelectorAll(meeting)].map(measure),
+    focus: { ...focus, outlineInViewport },
+  };
+});
+
+function assertFocusInViewport(snapshot, action) {
+  assert.equal(snapshot.focus.inViewport, true, `${action}: focused target is in the viewport`);
+  assert.equal(snapshot.focus.hit, true, `${action}: focused target is unobstructed`);
+  assert.equal(snapshot.focus.outlineInViewport, true, `${action}: focus outline is in the viewport`);
+}
+
+async function verifyTabKeys(page, row) {
   const room = page.getByRole('tab', { name: 'Room', exact: true });
   await tabTo(page, room);
-  const steps = [];
+  const initial = row.initialTabGeometry = await tabGeometry(page);
+  const steps = row.tabKeys = [];
+  const assertMeetingInViewport = (snapshot, action) => {
+    const message = `${row.width} ${action}`;
+    assert.equal(snapshot.scrollY, 0, message);
+    assert.equal(snapshot.shellScroll, 0, message);
+    for (const element of snapshot.meeting) {
+      assert.ok(element.inViewport && element.hit, `${message}: ${element.label} is visible`);
+    }
+    assert.deepEqual(snapshot.meeting, initial.meeting, `${message}: the meeting layout stays in place`);
+  };
   for (const [key, name] of [
-    ['ArrowLeft', 'Muse'], ['ArrowRight', 'Room'], ['End', 'Muse'], ['Home', 'Room'], ['ArrowRight', 'Transcript'],
+    ['ArrowLeft', 'Muse'], ['ArrowRight', 'Room'], ['End', 'Muse'], ['Home', 'Room'],
+    ['ArrowRight', 'Transcript'], ['Shift+ArrowLeft', 'Transcript'],
   ]) {
     await page.keyboard.press(key);
     const tab = page.getByRole('tab', { name: new RegExp(`^${name}`) });
     const selected = page.getByRole('tab', { selected: true });
     const panel = page.getByRole('tabpanel', { name: new RegExp(`^${name}`) });
-    const step = { key, expected: name, focus: await focused(page), selected: await selected.innerText() };
+    const isFocused = await tab.evaluate(el => el === document.activeElement);
+    if (key === 'ArrowLeft' && isFocused) {
+      await page.screenshot({ path: `${output}/${row.width}-keyboard-muse.png` });
+    }
+    const step = { key, expected: name, focus: await focused(page), selected: await selected.innerText(), geometry: await tabGeometry(page) };
     steps.push(step);
     if (!expectViewportFixes) continue;
-    assert.equal(await tab.evaluate(el => el === document.activeElement), true, key);
+    assertMeetingInViewport(step.geometry, key);
+    assertFocusInViewport(step.geometry, key);
+    assert.equal(isFocused, true, key);
     assert.equal(await tab.getAttribute('aria-selected'), 'true');
     assert.equal(await page.getByRole('tab').locator('xpath=self::*[@tabindex="0"]').count(), 1);
     assert.equal(step.focus.focusVisible, true);
     assert.equal(await tab.getAttribute('aria-controls'), await panel.getAttribute('id'));
     assert.equal(await panel.getAttribute('aria-labelledby'), await tab.getAttribute('id'));
   }
-  if (expectViewportFixes) {
-    await page.keyboard.press('Tab');
-    assert.equal(await page.getByRole('tabpanel').evaluate(el => el === document.activeElement), true);
-    await page.keyboard.press('Shift+Tab');
-    assert.equal(await page.getByRole('tab', { selected: true }).evaluate(el => el === document.activeElement), true);
-  }
-  return steps;
+  if (!expectViewportFixes) return;
+
+  const muse = page.getByRole('tab', { name: /^Muse/ });
+  const pointer = row.width < 600 ? 'tap' : 'click';
+  await muse[pointer]();
+  assert.equal(await muse.getAttribute('aria-selected'), 'true');
+  assertMeetingInViewport(await tabGeometry(page), pointer);
+  // Navigate back through the tablist with the keyboard so the panel receives
+  // native Tab focus, even on platforms where tapping a button doesn't focus it.
+  await tabTo(page, muse);
+  await page.keyboard.press('Home');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Tab');
+  const panel = page.getByRole('tabpanel', { name: /^Muse/ });
+  assert.equal(await panel.evaluate(el => el === document.activeElement), true);
+  assert.equal((await focused(page)).focusVisible, true);
+  const panelFocus = await tabGeometry(page);
+  assertFocusInViewport(panelFocus, 'Tab to Muse panel');
+  const settings = panel.getByRole('button', { name: 'Muse settings' });
+  await tabTo(page, settings);
+  const actionFocus = await tabGeometry(page);
+  assertFocusInViewport(actionFocus, 'Tab to Muse settings');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await settings.evaluate(el => el === document.activeElement), true);
+  assert.equal(await muse.getAttribute('aria-selected'), 'true');
+  await tabTo(page, panel, 'Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await muse.evaluate(el => el === document.activeElement), true);
+  const returnFocus = await tabGeometry(page);
+  assertFocusInViewport(returnFocus, 'Shift+Tab to Muse');
+  row.museFocus = { panel: panelFocus.focus, action: actionFocus.focus, returnTab: returnFocus.focus };
+
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.getByRole('tabpanel', { name: /^Transcript/ }).evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.getByRole('tab', { name: /^Transcript/ }).evaluate(el => el === document.activeElement), true);
 }
 
 const journeyPerformance = (peer) => peer.evaluate(() => {
@@ -426,7 +509,7 @@ async function journey(width, height) {
         new URL(connections.at(-1).url).searchParams.get('peerId');
     });
     const transcriptTab = page.getByRole('tab', { name: 'Transcript' });
-    if (viewportTabs) row.tabKeys = await verifyTabKeys(page);
+    if (viewportTabs) await verifyTabKeys(page, row);
     if (followup && !expectViewportFixes) {
       await tabTo(page, transcriptTab);
       await page.keyboard.press('Enter');
