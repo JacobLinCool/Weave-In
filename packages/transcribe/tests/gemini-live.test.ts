@@ -215,6 +215,23 @@ describe('Gemini connection recovery', () => {
     await h.stop();
   });
 
+  it('reports a setup timeout when the final reconnect attempt reaches the setup deadline', async () => {
+    const h = await recoveryHarness();
+    h.provider.mockRejectedValueOnce(new Error('HTTP 503')).mockRejectedValueOnce(new Error('HTTP 503'));
+    h.sockets[0]!.close(1011);
+    await vi.advanceTimersByTimeAsync(14_000);
+    h.sockets[1]!.open();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(h.observed.onFatalError).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.observed.onFatalError).toHaveBeenCalledExactlyOnceWith(
+      'GEMINI_SETUP_TIMEOUT', 'The caption connection timed out.',
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.provider).toHaveBeenCalledTimes(4);
+    await h.stop();
+  });
+
   it.each([false, true])('exhausts the same setup budget with mixed token failures = %s', async (mixed) => {
     const h = await recoveryHarness();
     h.sockets[0]!.close(1011);

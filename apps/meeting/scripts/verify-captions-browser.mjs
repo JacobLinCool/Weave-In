@@ -4,12 +4,15 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 
 const [origin, output, mode] = process.argv.slice(2);
-const setupRetry = mode?.startsWith('setup-retry-');
-const expectSetupRetryFixes = mode === 'setup-retry-after';
+const viewportTrace = mode?.startsWith('viewport-trace-');
+const viewportTabs = viewportTrace || mode?.startsWith('viewport-tabs-');
+const expectViewportFixes = viewportTabs && mode.endsWith('-after');
+const setupRetry = viewportTabs || mode?.startsWith('setup-retry-');
+const expectSetupRetryFixes = viewportTabs || mode === 'setup-retry-after';
 const followup = setupRetry || mode?.startsWith('followup-');
 const expectFollowupFixes = expectSetupRetryFixes || mode === 'setup-retry-before' || mode === 'followup-after';
-if (!origin || !output || !['before', 'after', 'followup-before', 'followup-after', 'setup-retry-before', 'setup-retry-after'].includes(mode) || !process.env.PLAYWRIGHT_MODULE) {
-  throw new Error('Usage: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node verify-captions-browser.mjs http://127.0.0.1:8789 /evidence before|after|followup-before|followup-after|setup-retry-before|setup-retry-after');
+if (!origin || !output || !/^(?:(?:followup|setup-retry|viewport-tabs|viewport-trace)-)?(?:before|after)$/.test(mode ?? '') || !process.env.PLAYWRIGHT_MODULE) {
+  throw new Error('Usage: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node verify-captions-browser.mjs http://127.0.0.1:8789 /evidence [followup-|setup-retry-|viewport-tabs-|viewport-trace-]before|after');
 }
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
@@ -63,7 +66,8 @@ const layout = (page) => page.evaluate(() => {
 });
 
 async function captureViewport(page, row, state) {
-  const snapshot = await page.evaluate(() => {
+  const snapshot = await page.evaluate((state) => {
+    window.__measure.marks.push({ name: state, at: performance.now() });
     window.scrollTo(0, 0);
     document.querySelector('.meeting-shell').scrollTop = 0;
     const bounds = el => {
@@ -93,10 +97,10 @@ async function captureViewport(page, row, state) {
       overlaps: notices.some(notice => overlap(notice, stage) || overlap(notice, tabs)) ||
         (notices.length === 2 && overlap(notices[0], notices[1])),
     };
-  });
+  }, state);
   row.viewports[state] = snapshot;
   await page.screenshot({ path: `${output}/${row.width}-viewport-${state}.png` });
-  if (expectSetupRetryFixes) {
+  if (viewportTabs ? expectViewportFixes : expectSetupRetryFixes) {
     assert.equal(snapshot.scrollY, 0, state);
     assert.equal(snapshot.overlaps, false, state);
     if (state !== 'translated-both-notices') {
@@ -109,6 +113,11 @@ async function captureViewport(page, row, state) {
       assert.equal(control.hit, true, name);
       assert.ok(control.top >= 0 && control.bottom <= snapshot.height, name);
       assert.ok(control.left >= 0 && control.right <= snapshot.width, name);
+    }
+    if (viewportTabs) {
+      assert.ok(snapshot.stage.bottom - snapshot.stage.top >= 280, state);
+      assert.equal(snapshot.controls.filter(control => control.label && control.bottom - control.top >= 44 &&
+        control.top === snapshot.tabs.top).length, 4, state);
     }
   }
 }
@@ -205,9 +214,18 @@ async function participant(viewport, mobile = false) {
         return channel;
       }
     };
-    window.__measure = { live: [], shifts: [], tasks: [] };
+    window.__measure = { live: [], shifts: [], tasks: [], marks: [], shiftEntries: [] };
     new PerformanceObserver(list => {
-      for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.__measure.shifts.push(entry.value);
+      for (const entry of list.getEntries()) {
+        if (!entry.hadRecentInput) window.__measure.shifts.push(entry.value);
+        window.__measure.shiftEntries.push({
+          at: entry.startTime, value: entry.value, input: entry.hadRecentInput,
+          sources: entry.sources.map(({ node, previousRect, currentRect }) => ({
+            node: node instanceof Element ? `${node.localName}${node.id ? `#${node.id}` : ''}.${[...node.classList].join('.')}` : node?.nodeName,
+            from: previousRect.toJSON(), to: currentRect.toJSON(),
+          })),
+        });
+      }
     }).observe({ type: 'layout-shift', buffered: true });
     new PerformanceObserver(list => {
       for (const entry of list.getEntries()) window.__measure.tasks.push(entry.duration);
@@ -275,6 +293,41 @@ function send(participant, text, final = false) {
   const field = final ? 'inputTranscription' : 'interimInputTranscription';
   participant.service.at(-1).send(JSON.stringify({ serverContent: { [field]: { text } } }));
 }
+
+async function verifyTabKeys(page) {
+  const room = page.getByRole('tab', { name: 'Room', exact: true });
+  await tabTo(page, room);
+  const steps = [];
+  for (const [key, name] of [
+    ['ArrowLeft', 'Muse'], ['ArrowRight', 'Room'], ['End', 'Muse'], ['Home', 'Room'], ['ArrowRight', 'Transcript'],
+  ]) {
+    await page.keyboard.press(key);
+    const tab = page.getByRole('tab', { name: new RegExp(`^${name}`) });
+    const selected = page.getByRole('tab', { selected: true });
+    const panel = page.getByRole('tabpanel', { name: new RegExp(`^${name}`) });
+    const step = { key, expected: name, focus: await focused(page), selected: await selected.innerText() };
+    steps.push(step);
+    if (!expectViewportFixes) continue;
+    assert.equal(await tab.evaluate(el => el === document.activeElement), true, key);
+    assert.equal(await tab.getAttribute('aria-selected'), 'true');
+    assert.equal(await page.getByRole('tab').locator('xpath=self::*[@tabindex="0"]').count(), 1);
+    assert.equal(step.focus.focusVisible, true);
+    assert.equal(await tab.getAttribute('aria-controls'), await panel.getAttribute('id'));
+    assert.equal(await panel.getAttribute('aria-labelledby'), await tab.getAttribute('id'));
+  }
+  if (expectViewportFixes) {
+    await page.keyboard.press('Tab');
+    assert.equal(await page.getByRole('tabpanel').evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.getByRole('tab', { selected: true }).evaluate(el => el === document.activeElement), true);
+  }
+  return steps;
+}
+
+const journeyPerformance = (peer) => peer.evaluate(() => {
+  const { shifts, tasks, marks, shiftEntries } = window.__measure;
+  return { sumNonInputLayoutShifts: Number(shifts.reduce((sum, value) => sum + value, 0).toFixed(4)), longTasksMs: tasks, marks, shiftEntries };
+});
 
 async function journey(width, height) {
   const guest = await participant({ width, height }, width < 600);
@@ -373,10 +426,11 @@ async function journey(width, height) {
         new URL(connections.at(-1).url).searchParams.get('peerId');
     });
     const transcriptTab = page.getByRole('tab', { name: 'Transcript' });
-    if (followup) {
+    if (viewportTabs) row.tabKeys = await verifyTabKeys(page);
+    if (followup && !expectViewportFixes) {
       await tabTo(page, transcriptTab);
       await page.keyboard.press('Enter');
-    } else await transcriptTab.click();
+    } else if (!followup) await transcriptTab.click();
     const history = page.getByTestId('transcript-list');
     assert.equal(await history.getByText('We can check the demo.', { exact: true }).count(), 1);
     assert.equal(await history.getByText('I will bring the notes.', { exact: true }).count(), 1);
@@ -397,7 +451,12 @@ async function journey(width, height) {
     await page.screenshot({ path: `${output}/${width}-unavailable.png` });
     if (setupRetry) {
       await captureViewport(page, row, 'token-unavailable');
-      if (width === 320) await verifyTranslatedNotices(guest, row);
+      if (viewportTabs || width === 320) await verifyTranslatedNotices(guest, row);
+    }
+    if (viewportTrace) {
+      row.fullJourneyPerformance = await Promise.all([page, host.page].map(journeyPerformance));
+      assert.deepEqual([...guest.errors, ...host.errors], []);
+      return;
     }
     const { shifts, tasks } = await page.evaluate(() => window.__measure);
     row.sumNonInputLayoutShifts = Number(shifts.reduce((sum, value) => sum + value, 0).toFixed(4));
@@ -484,10 +543,7 @@ async function journey(width, height) {
     }
     if (setupRetry) {
       await verifySetupRetries(guest, host, row);
-      row.fullJourneyPerformance = await Promise.all([guest.page, host.page].map(peer => peer.evaluate(() => {
-        const { shifts, tasks } = window.__measure;
-        return { sumNonInputLayoutShifts: Number(shifts.reduce((sum, value) => sum + value, 0).toFixed(4)), longTasksMs: tasks };
-      })));
+      row.fullJourneyPerformance = await Promise.all([guest.page, host.page].map(journeyPerformance));
     }
     row.liveRegions = (await page.evaluate(() => window.__measure.live)).filter(entry => !entry.class.includes('timer'));
     row.pageErrors = [...guest.errors, ...host.errors];
@@ -567,6 +623,7 @@ async function verifyTranslatedNotices(guest, row) {
     await waitText(page, '.room-connection', 'Reconnecting automatically');
     await captureViewport(page, row, 'both-notices');
     await page.evaluate(() => {
+      window.__measure.marks.push({ name: 'apply-german-text', at: performance.now() });
       const translations = {
         '.room-connection': 'Die Verbindung zum Meeting wurde unterbrochen. Die Verbindung wird automatisch wiederhergestellt.',
         '#caption-problem-detail': 'Die Spracherkennung ist momentan nicht verfügbar. Bitte versuchen Sie erneut, die Untertitel zu aktivieren.',
@@ -584,12 +641,18 @@ async function verifyTranslatedNotices(guest, row) {
       const language = document.documentElement.lang;
       document.documentElement.lang = 'de';
       window.__restoreTranslations = () => {
+        window.__measure.marks.push({ name: 'restore-english-text', at: performance.now() });
         for (const [text, value] of original) text.data = value;
         document.documentElement.lang = language;
       };
     });
     try {
       await captureViewport(page, row, 'translated-both-notices');
+      if (expectViewportFixes) {
+        const tab = page.getByRole('tab', { name: /^Gesprächsprotokoll\s*3$/ });
+        assert.equal(await tab.count(), 1, 'The translated tab name includes its count');
+        assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      }
     } finally {
       await page.evaluate(() => window.__restoreTranslations());
     }
@@ -666,7 +729,9 @@ async function verifySetupRetries(guest, host, row) {
   }
 }
 try {
-  for (const [width, height] of [[1440, 900], [390, 844], [320, 700]]) await journey(width, height);
+  const sizes = viewportTrace ? [[320, 700]] : [[1440, 900], [390, 844], [320, 700]];
+  if (viewportTabs && !viewportTrace) sizes.push([375, 667]);
+  for (const [width, height] of sizes) await journey(width, height);
 } finally {
   await browser.close();
   await writeFile(`${output}/results.json`, JSON.stringify({ mode, browser: browser.version(), results }, null, 2) + '\n');

@@ -153,7 +153,7 @@ button:disabled { cursor: wait; opacity: .55; }
   .room-header__status { grid-row: 2; grid-column: 1 / -1; justify-content: space-between; }
   .room-header__spacer { display: none; }
   .room-header > .icon-button { min-height: 44px; }
-  .room-notices { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(32px, auto) minmax(52px, auto); padding: 0 12px; }
+  .room-notices { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(32px, auto) minmax(60px, auto); padding: 0 12px; }
   .caption-problem { justify-content: start; }
   .caption-status { min-width: min(168px, 65%); white-space: normal; overflow-wrap: anywhere; }
   .meeting-timer { font-size: 11px; }
@@ -213,9 +213,13 @@ button:disabled { cursor: wait; opacity: .55; }
 
 .side-panel { width: clamp(360px, 34vw, 560px); flex: 0 0 clamp(360px, 34vw, 560px); min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
 .side-panel__tabs { flex: none; display: flex; border-bottom: 1px solid var(--line-soft); }
-.side-panel__tabs button { flex: 1; min-height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.side-panel__tabs button { flex: 1; min-width: 0; min-height: 46px; padding-inline: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
 .side-panel__tabs button.is-active { color: var(--ink); border-bottom-color: var(--accent); }
+.side-panel__tabs button:focus-visible, .side-panel__content:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.side-panel__tabs button > span { min-width: 0; overflow-wrap: anywhere; }
+.side-panel__tabs button > :is(svg, em, .private-unread) { flex: none; }
 .side-panel__tabs em { font-style: normal; padding: 1px 6px; border-radius: 999px; background: var(--raised); color: var(--muted); font-size: 10px; }
+.side-panel__content:not([hidden]) { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; }
 .panel-list { flex: 1; min-height: 0; margin: 0; padding: 14px; list-style: none; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .panel-empty { margin: auto 0; color: var(--dim); font-size: 12px; line-height: 1.6; text-align: center; padding: 0 12px; }
 .panel-list > [data-before-join] { order: -1; }
@@ -524,11 +528,12 @@ button:disabled { cursor: wait; opacity: .55; }
 .private-notice-history summary { cursor: pointer; color: var(--accent); }
 .private-notice-history blockquote { margin: 10px 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); }
 .private-notice-history blockquote p { white-space: pre-wrap; }
-.side-panel__tabs > button { min-width: 0; }
 @media (max-width: 420px) {
   .meeting-footer .meeting-controls { width: 100%; min-width: 0; }
   .meeting-footer .transport-button { flex: 1; flex-direction: column; min-width: 0; min-height: 44px; gap: 2px; padding: 2px 4px; line-height: 1.2; }
   .meeting-footer .transport-button svg { flex-shrink: 0; }
+  .side-panel__tabs > button { gap: 4px; padding-inline: 4px; }
+  .side-panel__tabs > button > svg { display: none; }
 }
 
 
@@ -537,18 +542,13 @@ button:disabled { cursor: wait; opacity: .55; }
 
 .personal-chat-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .personal-chat-panel .private-notice-history { overflow-y: auto; flex: none; max-height: 30%; }
-.side-panel__tabs > button { min-width: 0; padding-inline: 8px; }
-
 @media (max-width: 360px) {
   .caption-problem button { max-width: 38%; padding-inline: 8px; }
-  .side-panel__tabs > button { gap: 4px; padding-inline: 4px; }
-  .side-panel__tabs > button > svg { display: none; }
-  .side-panel__tabs > button > span { min-width: 0; overflow-wrap: anywhere; }
-  .side-panel__tabs > button > em { flex: none; }
 }
 
-@media (max-width: 360px) and (max-height: 740px) {
-  .video-grid[data-count='2'] { height: clamp(310px, 47svh, 390px); gap: 12px; }
+@media (max-width: 640px) and (max-height: 740px) {
+  /* Leave room for the meeting header, two notices, controls and panel tabs. */
+  .video-grid[data-count='2'] { height: clamp(280px, calc(100svh - 22.75rem), 390px); gap: 12px; }
 }
 
 .room-chat-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }

@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { MAX_CHAT_CHARACTERS, MAX_FILE_BYTES, MAX_PARTICIPANTS, normalizeChatText } from './protocol';
 import { Brand } from './brand';
 import { formatBytes, type SharedFile } from './file-share';
@@ -357,6 +357,12 @@ export function MeetingControls({
   );
 }
 
+const SIDE_PANEL_TABS = [
+  { key: 'chat', label: 'Room', Icon: MessageSquare },
+  { key: 'transcript', label: 'Transcript', Icon: Captions },
+  { key: 'assistant', label: 'Muse', Icon: Bot },
+] as const;
+
 export function SidePanel({
   agentPanel,
   groupPanel,
@@ -392,20 +398,68 @@ export function SidePanel({
 }): ReactNode {
   const noticeState = useSyncExternalStore(privateNotices.subscribe, privateNotices.getSnapshot);
   const unread = noticeState.notices.some(n => !n.read);
+  const panelId = useId();
+  const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const counts = { chat: messages.length, transcript: transcript.length, assistant: 0 };
+
+  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const last = SIDE_PANEL_TABS.length - 1;
+    let next: number;
+    switch (event.key) {
+      case 'Home': next = 0; break;
+      case 'End': next = last; break;
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+        const forward = event.key === (rtl ? 'ArrowLeft' : 'ArrowRight');
+        next = (index + (forward ? 1 : last)) % SIDE_PANEL_TABS.length;
+        break;
+      }
+      default: return;
+    }
+    const destination = SIDE_PANEL_TABS[next];
+    if (!destination) return;
+    event.preventDefault();
+    onTabChange(destination.key);
+    tabButtons.current[next]?.focus();
+  };
+
   return (
     <aside className="side-panel" aria-label="Meeting panel">
-      <div className="side-panel__tabs" role="tablist">
-        <button role="tab" type="button" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'is-active' : ''} onClick={() => onTabChange('chat')}>
-          <MessageSquare size={15} aria-hidden="true" /> <span>Room</span>{messages.length > 0 && <em>{messages.length}</em>}
-        </button>
-        <button role="tab" type="button" aria-selected={tab === 'transcript'} className={tab === 'transcript' ? 'is-active' : ''} onClick={() => onTabChange('transcript')}>
-          <Captions size={15} aria-hidden="true" /> <span>Transcript</span>{transcript.length > 0 && <em>{transcript.length}</em>}
-        </button>
-        <button data-private-tab role="tab" type="button" aria-selected={tab === 'assistant'} className={tab === 'assistant' ? 'is-active' : ''} onClick={() => onTabChange('assistant')}><Bot size={15} aria-hidden="true" /> <span>Muse</span>{unread && <span className="private-unread" aria-label="Unread reminders" />}</button>
+      <div className="side-panel__tabs" role="tablist" aria-label="Meeting panels">
+        {SIDE_PANEL_TABS.map(({ key, label, Icon }, index) => (
+          <button
+            key={key}
+            ref={button => { tabButtons.current[index] = button; }}
+            id={`${panelId}-${key}-tab`}
+            data-private-tab={key === 'assistant' ? '' : undefined}
+            role="tab"
+            type="button"
+            aria-controls={`${panelId}-${key}`}
+            aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
+            className={tab === key ? 'is-active' : ''}
+            onClick={() => onTabChange(key)}
+            onKeyDown={event => moveTab(event, index)}
+          >
+            <Icon size={15} aria-hidden="true" />
+            <span>{label}</span>
+            {counts[key] > 0 && <>{' '}<em>{counts[key]}</em></>}
+            {key === 'assistant' && unread && <span className="private-unread" aria-label="Unread reminders" />}
+          </button>
+        ))}
       </div>
-      {tab === 'assistant'  ? <div className="personal-chat-panel"><PrivateNoticeHistory store={privateNotices} monitor={autoReminders} {...noticeActions} />{agentPanel}</div> : tab === 'chat'
-        ? <div className="room-chat-panel">{groupPanel}<ChatPanel messages={messages} files={files} joinedAt={joinedAt} onSend={onSendChat} onShareFiles={onShareFiles} onDownloadFile={onDownloadFile} /></div>
-        : <TranscriptPanel transcript={transcript} interims={interims} joinedAt={joinedAt} />}
+      {SIDE_PANEL_TABS.map(({ key }) => (
+        <div key={key} id={`${panelId}-${key}`} className="side-panel__content" role="tabpanel"
+          aria-labelledby={`${panelId}-${key}-tab`} hidden={tab !== key} tabIndex={0}>
+          {tab === key && (key === 'assistant'
+            ? <div className="personal-chat-panel"><PrivateNoticeHistory store={privateNotices} monitor={autoReminders} {...noticeActions} />{agentPanel}</div>
+            : key === 'chat'
+              ? <div className="room-chat-panel">{groupPanel}<ChatPanel messages={messages} files={files} joinedAt={joinedAt} onSend={onSendChat} onShareFiles={onShareFiles} onDownloadFile={onDownloadFile} /></div>
+              : <TranscriptPanel transcript={transcript} interims={interims} joinedAt={joinedAt} />)}
+        </div>
+      ))}
     </aside>
   );
 }

@@ -240,7 +240,7 @@ export class GeminiLiveTranscriber implements LiveTranscriber {
     data: unknown,
     socket: WebSocket,
     finishSetup: () => void,
-    failSetup: (message: string) => void,
+    failSetup: (message: string, code?: string) => void,
   ): Promise<void> {
     if (socket !== this.#socket) return;
     try {
@@ -250,7 +250,11 @@ export class GeminiLiveTranscriber implements LiveTranscriber {
       const message = JSON.parse(raw) as GeminiServerMessage;
       if (message.error) {
         const apiMessage = message.error.message || 'Gemini Live returned an unknown error.';
-        if (!this.#ready) failSetup(apiMessage);
+        if (!this.#ready) {
+          const { code, status } = message.error;
+          const accessRejected = code === 401 || code === 403 || status === 'UNAUTHENTICATED' || status === 'PERMISSION_DENIED';
+          failSetup(apiMessage, accessRejected ? 'GEMINI_ACCESS_REJECTED' : undefined);
+        }
         else if (message.error.code === 429 || (message.error.code ?? 0) >= 500) this.#scheduleReconnect();
         else this.#reportFatal('GEMINI_API_ERROR', apiMessage);
         return;
@@ -338,10 +342,17 @@ export class GeminiLiveTranscriber implements LiveTranscriber {
     try {
       // Ephemeral credentials are single-use: ask the provider on every attempt.
       await this.#connect('rotation');
-    } catch {
+    } catch (error) {
       if (this.#stopping || this.#fatalErrorReported) return;
       if (++this.#consecutiveSetupFailures >= MAX_CONSECUTIVE_SETUP_FAILURES) {
-        this.#reportFatal('CREDENTIAL_REFRESH_FAILED', 'Could not refresh caption access.');
+        const code = error instanceof TranscribeError ? error.code : undefined;
+        if (code === 'GEMINI_SETUP_TIMEOUT') {
+          this.#reportFatal(code, 'The caption connection timed out.');
+        } else if (code === 'CREDENTIAL_PROVIDER_FAILED' || code === 'INVALID_CREDENTIAL' || code === 'GEMINI_ACCESS_REJECTED') {
+          this.#reportFatal('CREDENTIAL_REFRESH_FAILED', 'Could not refresh caption access.');
+        } else {
+          this.#reportFatal('GEMINI_RECONNECT_FAILED', 'Could not reconnect captions.');
+        }
         return;
       }
       this.#scheduleReconnect();
