@@ -4,16 +4,19 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 
 const [origin, output, mode] = process.argv.slice(2);
-const followup = mode?.startsWith('followup-');
-const expectFollowupFixes = mode === 'followup-after';
-if (!origin || !output || !['before', 'after', 'followup-before', 'followup-after'].includes(mode) || !process.env.PLAYWRIGHT_MODULE) {
-  throw new Error('Usage: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node verify-captions-browser.mjs http://127.0.0.1:8789 /evidence before|after|followup-before|followup-after');
+const setupRetry = mode?.startsWith('setup-retry-');
+const expectSetupRetryFixes = mode === 'setup-retry-after';
+const followup = setupRetry || mode?.startsWith('followup-');
+const expectFollowupFixes = expectSetupRetryFixes || mode === 'setup-retry-before' || mode === 'followup-after';
+if (!origin || !output || !['before', 'after', 'followup-before', 'followup-after', 'setup-retry-before', 'setup-retry-after'].includes(mode) || !process.env.PLAYWRIGHT_MODULE) {
+  throw new Error('Usage: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node verify-captions-browser.mjs http://127.0.0.1:8789 /evidence before|after|followup-before|followup-after|setup-retry-before|setup-retry-after');
 }
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  executablePath: process.env.PLAYWRIGHT_EXECUTABLE,
 });
 const results = [];
 const status = (page) => page.locator('.caption-status');
@@ -59,6 +62,57 @@ const layout = (page) => page.evaluate(() => {
   };
 });
 
+async function captureViewport(page, row, state) {
+  const snapshot = await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    document.querySelector('.meeting-shell').scrollTop = 0;
+    const bounds = el => {
+      const { left, top, right, bottom } = el.getBoundingClientRect();
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      return { left, top, right, bottom, hit: el.contains(hit) };
+    };
+    const selector = '.caption-status, .room-connection, #caption-problem-detail, .caption-problem button, .meeting-controls, .side-panel__tabs, .side-panel__tabs button';
+    const controls = [...document.querySelectorAll(selector)].map(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const box = bounds(el);
+      const clipsVertically = getComputedStyle(el).overflowY !== 'visible';
+      return {
+        label: el.textContent.trim(), ...box,
+        clipped: (clipsVertically && el.scrollHeight > el.clientHeight + 1) || el.scrollWidth > el.clientWidth + 1 ||
+          [...range.getClientRects()].some(r => r.left < box.left - 1 || r.right > box.right + 1 ||
+            (clipsVertically && (r.top < box.top - 1 || r.bottom > box.bottom + 1))),
+      };
+    });
+    const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const notices = [...document.querySelectorAll('.caption-problem, .room-connection')].map(bounds);
+    const stage = bounds(document.querySelector('.video-grid'));
+    const tabs = bounds(document.querySelector('.side-panel__tabs'));
+    return {
+      scrollY, width: innerWidth, height: innerHeight, stage, tabs, controls,
+      overlaps: notices.some(notice => overlap(notice, stage) || overlap(notice, tabs)) ||
+        (notices.length === 2 && overlap(notices[0], notices[1])),
+    };
+  });
+  row.viewports[state] = snapshot;
+  await page.screenshot({ path: `${output}/${row.width}-viewport-${state}.png` });
+  if (expectSetupRetryFixes) {
+    assert.equal(snapshot.scrollY, 0, state);
+    assert.equal(snapshot.overlaps, false, state);
+    if (state !== 'translated-both-notices') {
+      assert.equal(snapshot.stage.top, row.viewports.disabled.stage.top, state);
+      assert.equal(snapshot.stage.bottom, row.viewports.disabled.stage.bottom, state);
+    }
+    for (const control of snapshot.controls) {
+      const name = `${row.width} ${state}: ${control.label}`;
+      assert.equal(control.clipped, false, name);
+      assert.equal(control.hit, true, name);
+      assert.ok(control.top >= 0 && control.bottom <= snapshot.height, name);
+      assert.ok(control.left >= 0 && control.right <= snapshot.width, name);
+    }
+  }
+}
+
 async function participant(viewport, mobile = false) {
   const context = await browser.newContext({
     viewport, isMobile: mobile, hasTouch: mobile, reducedMotion: 'reduce',
@@ -71,6 +125,8 @@ async function participant(viewport, mobile = false) {
   let tokenRequests = 0;
   const tokenResponses = [];
   const observedResponses = new Map();
+  const plannedAttempts = [];
+  const pendingSetups = [];
   const service = [];
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -87,8 +143,13 @@ async function participant(viewport, mobile = false) {
         await gate.response.promise;
       }
       const number = tokenRequests;
-      const status = unavailable ? 503 : 200;
-      await (unavailable ? route.fulfill({ status, json: { code: 'TOKEN_SERVICE_UNAVAILABLE' } }) :
+      const attempt = plannedAttempts.shift();
+      const status = attempt?.token ?? (unavailable ? 503 : 200);
+      if (attempt) {
+        attempt.trace.push({ atMs: attempt.elapsed(), attempt: attempt.index, tokenStatus: status });
+        if (status === 200) pendingSetups.push(attempt);
+      }
+      await (status !== 200 ? route.fulfill({ status, json: { code: 'TOKEN_SERVICE_UNAVAILABLE' } }) :
         route.fulfill({ json: { provider: 'gemini', token: 'synthetic-caption-fixture' } }));
       tokenResponses.push({ number, status });
       observedResponses.get(number)?.(status);
@@ -100,7 +161,17 @@ async function participant(viewport, mobile = false) {
   await context.routeWebSocket(/generativelanguage\.googleapis\.com/, (socket) => {
     service.push(socket);
     socket.onMessage((raw) => {
-      if (JSON.parse(raw).setup) socket.send(JSON.stringify({ setupComplete: {} }));
+      if (!JSON.parse(raw).setup) return;
+      const attempt = pendingSetups.shift();
+      if (attempt?.setup === 401) {
+        socket.send(JSON.stringify({ error: { code: 401, status: 'UNAUTHENTICATED', message: 'Synthetic credential rejected' } }));
+      } else {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+      }
+      if (attempt) {
+        attempt.trace.push({ atMs: attempt.elapsed(), attempt: attempt.index, setup: attempt.setup });
+        attempt.done.resolve();
+      }
     });
   });
   if (followup) {
@@ -162,6 +233,11 @@ async function participant(viewport, mobile = false) {
     },
     release: () => { gate?.response.resolve(); gate = null; },
     requestCount: () => tokenRequests,
+    planAttempts: (attempts, trace, elapsed) => {
+      const entries = attempts.map(([token, setup], index) => ({ token, setup, index: index + 1, trace, elapsed, done: Promise.withResolvers() }));
+      plannedAttempts.push(...entries);
+      return entries.at(-1).done.promise;
+    },
     afterResponse: number => new Promise((resolve, reject) => {
       observedResponses.set(number, resolve);
       AbortSignal.timeout(45_000).addEventListener('abort', () => {
@@ -205,6 +281,7 @@ async function journey(width, height) {
   const host = await participant({ width: 1440, height: 900 });
   const { page } = guest;
   const row = { width, height };
+  if (setupRetry) row.viewports = {};
   try {
     await host.page.goto(origin);
     await host.page.getByRole('textbox', { name: 'Display name' }).fill('Mika Test');
@@ -224,12 +301,20 @@ async function journey(width, height) {
     row.joinFocus = await focused(page);
     row.disabled = await status(page).innerText();
     row.tokenRequestsWhileDisabled = guest.requestCount();
+    if (setupRetry) {
+      await page.waitForFunction(() => document.querySelector('.video-grid')?.dataset.count === '2');
+      await captureViewport(page, row, 'disabled');
+    }
     await guest.context.grantPermissions(['camera', 'microphone']);
     guest.hold();
     const activated = performance.now();
     row.settingsFocus = await toggleFromSettings(page);
     await page.waitForTimeout(200);
     row.awaitingToken = await status(page).innerText();
+    if (setupRetry) {
+      assert.equal(row.awaitingToken, 'Captions starting…');
+      await captureViewport(page, row, 'starting');
+    }
     guest.release();
     await waitText(page, '.caption-status', 'Captions on');
     row.enableMs = Math.round(performance.now() - activated);
@@ -252,6 +337,7 @@ async function journey(width, height) {
       /We can check the demo\.|I will bring the notes\./.test(entry.text));
     await page.screenshot({ path: `${output}/${width}-captions.png` });
     row.normalLayout = await layout(page);
+    if (setupRetry) await captureViewport(page, row, 'on');
 
     send(guest, 'This partial will be cleared.');
     await waitText(page, '[data-testid="tile-caption"]', 'This partial will be cleared.');
@@ -263,6 +349,7 @@ async function journey(width, height) {
       .filter({ hasText: 'This partial will be cleared.' }).count();
     row.speechRecoveryLayout = await layout(page);
     await page.screenshot({ path: `${output}/${width}-captions-reconnecting.png` });
+    if (setupRetry) await captureViewport(page, row, 'speech-reconnecting');
     await waitText(page, '.caption-status', 'Captions on');
     row.speechReconnectMs = Math.round(performance.now() - recoveryStart);
 
@@ -276,6 +363,7 @@ async function journey(width, height) {
     row.roomRecovery = (await page.locator('.room-connection, .error-notice').allTextContents()).join(' ').trim();
     row.roomRecoveryLayout = await layout(page);
     await page.screenshot({ path: `${output}/${width}-room-reconnecting.png` });
+    if (setupRetry) await captureViewport(page, row, 'room-reconnecting');
     await page.waitForFunction(() => !document.querySelector('main').textContent.includes('Reconnecting automatically'));
     row.roomReconnectMs = Math.round(performance.now() - started);
     row.recoveryFocus = await focused(page);
@@ -307,6 +395,10 @@ async function journey(width, height) {
     row.unavailable = (await page.locator('.caption-status, .caption-problem, .error-notice').allTextContents()).join(' ').trim();
     row.unavailableLayout = await layout(page);
     await page.screenshot({ path: `${output}/${width}-unavailable.png` });
+    if (setupRetry) {
+      await captureViewport(page, row, 'token-unavailable');
+      if (width === 320) await verifyTranslatedNotices(guest, row);
+    }
     const { shifts, tasks } = await page.evaluate(() => window.__measure);
     row.sumNonInputLayoutShifts = Number(shifts.reduce((sum, value) => sum + value, 0).toFixed(4));
     row.longTasksMs = tasks;
@@ -390,6 +482,13 @@ async function journey(width, height) {
         }
       }
     }
+    if (setupRetry) {
+      await verifySetupRetries(guest, host, row);
+      row.fullJourneyPerformance = await Promise.all([guest.page, host.page].map(peer => peer.evaluate(() => {
+        const { shifts, tasks } = window.__measure;
+        return { sumNonInputLayoutShifts: Number(shifts.reduce((sum, value) => sum + value, 0).toFixed(4)), longTasksMs: tasks };
+      })));
+    }
     row.liveRegions = (await page.evaluate(() => window.__measure.live)).filter(entry => !entry.class.includes('timer'));
     row.pageErrors = [...guest.errors, ...host.errors];
     assert.deepEqual(row.pageErrors, []);
@@ -431,6 +530,7 @@ async function verifyConcurrentDisconnect(guest, host, row) {
     layout: await layout(page),
   };
   await page.screenshot({ path: `${output}/${row.width}-dual-disconnect.png` });
+  if (setupRetry) await captureViewport(page, row, 'dual-disconnect');
   guest.releaseRoom();
   await page.waitForFunction(previous => window.__roomChannels.slice(previous)
     .some(channel => channel.readyState === 'open'), oldChannels);
@@ -457,6 +557,113 @@ async function verifyConcurrentDisconnect(guest, host, row) {
   assert.equal(await history.getByText('We can check the demo.', { exact: true }).count(), 1);
   assert.equal(await interim.count(), 0);
   row.authorizationRefresh.recovered = true;
+}
+
+async function verifyTranslatedNotices(guest, row) {
+  const { page } = guest;
+  guest.holdRoom();
+  try {
+    await page.evaluate(() => window.__roomConnections.at(-1).close(4000, 'Synthetic signaling disruption'));
+    await waitText(page, '.room-connection', 'Reconnecting automatically');
+    await captureViewport(page, row, 'both-notices');
+    await page.evaluate(() => {
+      const translations = {
+        '.room-connection': 'Die Verbindung zum Meeting wurde unterbrochen. Die Verbindung wird automatisch wiederhergestellt.',
+        '#caption-problem-detail': 'Die Spracherkennung ist momentan nicht verfügbar. Bitte versuchen Sie erneut, die Untertitel zu aktivieren.',
+        '.caption-problem button': 'Untertitel erneut versuchen',
+        '.caption-status > span': 'Untertitel nicht verfügbar',
+        '.side-panel__tabs button:nth-child(2)': 'Gesprächsprotokoll',
+      };
+      const original = Object.entries(translations).map(([selector, value]) => {
+        const el = document.querySelector(selector);
+        const text = [...(el.querySelector('span') ?? el).childNodes].find(node => node.nodeType === Node.TEXT_NODE);
+        const originalValue = text.data;
+        text.data = value;
+        return [text, originalValue];
+      });
+      const language = document.documentElement.lang;
+      document.documentElement.lang = 'de';
+      window.__restoreTranslations = () => {
+        for (const [text, value] of original) text.data = value;
+        document.documentElement.lang = language;
+      };
+    });
+    try {
+      await captureViewport(page, row, 'translated-both-notices');
+    } finally {
+      await page.evaluate(() => window.__restoreTranslations());
+    }
+  } finally {
+    guest.releaseRoom();
+  }
+  await waitText(page, '.room-connection', 'Room connection restored');
+}
+
+async function verifySetupRetries(guest, host, row) {
+  const { page } = guest;
+  const captions = page.getByRole('button', { name: 'Captions', exact: true });
+  const retry = page.getByRole('button', { name: 'Retry captions' });
+  const history = host.page.getByTestId('transcript-list');
+  row.setupRecovery = {};
+  await tabTo(page, captions);
+  await page.keyboard.press('Enter');
+  await waitText(page, '.caption-status', 'Captions on');
+
+  for (const [name, attempts] of [
+    ['transient', [[503], [200, 'complete']]],
+    ['setup', [[200, 401], [200, 401], [200, 401]]],
+    ['mixed', [[200, 401], [503], [200, 401]]],
+  ]) {
+    const started = performance.now();
+    const elapsed = () => Math.round(performance.now() - started);
+    const trace = [];
+    row.setupRecovery[name] = trace;
+    const lastSetup = guest.planAttempts(attempts, trace, elapsed);
+    await guest.service.at(-1).close({ code: 1011, reason: 'Synthetic speech disruption' });
+    await waitText(page, '.caption-status', 'Captions reconnecting');
+    trace.push({ atMs: elapsed(), ui: await status(page).innerText() });
+    if (name === 'setup') await captureViewport(page, row, 'setup-reconnecting');
+    await Promise.race([lastSetup, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Missing final ${name} setup attempt`)), 22_000);
+      timer.unref();
+    })]);
+
+    if (name !== 'transient') {
+      if (expectSetupRetryFixes) await waitText(page, '.caption-status', 'Captions unavailable');
+      else await page.waitForTimeout(150);
+      const retryVisible = await retry.isVisible();
+      trace.push({ atMs: elapsed(), ui: await status(page).innerText(), retryVisible });
+      assert.equal(retryVisible, expectSetupRetryFixes);
+      await captureViewport(page, row, `${name}-after-third-attempt`);
+      guest.planAttempts([[200, 'complete']], trace, elapsed);
+      if (retryVisible) {
+        const tabPresses = await tabTo(page, retry);
+        const before = await focused(page);
+        assert.ok(tabPresses > 0);
+        assert.equal(before.focusVisible, true);
+        await page.keyboard.press('Enter');
+        const after = await focused(page);
+        assert.equal(after.label, 'Captions');
+        assert.equal(after.focusVisible, true);
+        trace.push({ atMs: elapsed(), action: 'Tab and Enter', tabPresses, before, after });
+      } else {
+        await tabTo(page, captions);
+        await page.keyboard.press('Enter');
+        await waitText(page, '.caption-status', 'Captions off');
+        await page.keyboard.press('Enter');
+        trace.push({ atMs: elapsed(), action: 'Manual off/on without Retry captions' });
+      }
+    }
+    await waitText(page, '.caption-status', 'Captions on');
+    trace.push({ atMs: elapsed(), ui: await status(page).innerText() });
+    const final = `The ${name} caption reached the other participant.`;
+    send(guest, final, true);
+    const delivered = history.getByText(final, { exact: true });
+    await delivered.waitFor();
+    assert.equal(await delivered.count(), 1);
+    trace.push({ atMs: elapsed(), finalAtPeer: final });
+    if (name === 'setup') await captureViewport(page, row, 'setup-recovered');
+  }
 }
 try {
   for (const [width, height] of [[1440, 900], [390, 844], [320, 700]]) await journey(width, height);

@@ -215,6 +215,61 @@ describe('Gemini connection recovery', () => {
     await h.stop();
   });
 
+  it.each([false, true])('exhausts the same setup budget with mixed token failures = %s', async (mixed) => {
+    const h = await recoveryHarness();
+    h.sockets[0]!.close(1011);
+    const rejectSetup = (socket: MockWebSocket) => {
+      socket.open();
+      socket.message({ error: { code: 401, status: 'UNAUTHENTICATED' } });
+    };
+    await vi.advanceTimersByTimeAsync(2_000);
+    rejectSetup(h.sockets[1]!);
+    if (mixed) h.provider.mockRejectedValueOnce(new Error('HTTP 503'));
+    await vi.advanceTimersByTimeAsync(4_000);
+    if (!mixed) rejectSetup(h.sockets[2]!);
+    expect(h.observed.onFatalError).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(8_000);
+    const current = h.sockets.at(-1)!;
+    h.sockets[1]!.message({ setupComplete: {} });
+    h.sockets[1]!.message({ serverContent: { inputTranscription: { text: 'Stale' } } });
+    h.sockets[1]!.dispatchEvent(new Event('error'));
+    h.sockets[1]!.close(1011);
+    expect(h.client.connectionCount).toBe(1);
+    expect(h.observed.onFinal).not.toHaveBeenCalled();
+    rejectSetup(current);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.observed.onFatalError).toHaveBeenCalledExactlyOnceWith(
+      'CREDENTIAL_REFRESH_FAILED', 'Could not refresh caption access.',
+    );
+    expect(h.provider).toHaveBeenCalledTimes(4);
+    expect(h.sockets).toHaveLength(mixed ? 3 : 4);
+    await h.stop();
+  });
+
+  it('grants a full retry budget again after a successful setup', async () => {
+    const h = await recoveryHarness();
+    h.provider.mockRejectedValueOnce(new Error('HTTP 503'));
+    h.sockets[0]!.close(1011);
+    await vi.advanceTimersByTimeAsync(6_000);
+    h.ready(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.observed.onConnectionReady).toHaveBeenLastCalledWith(2);
+
+    h.sockets[1]!.close(1006);
+    for (const backoff of [2_000, 4_000, 8_000]) {
+      expect(h.observed.onFatalError).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(backoff);
+      const socket = h.sockets.at(-1)!;
+      socket.open();
+      socket.message({ error: { code: 401 } });
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(h.observed.onFatalError).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledTimes(6);
+    await h.stop();
+  });
+
   it('cancels a pending retry when stopped', async () => {
     const h = await recoveryHarness();
     h.sockets[0]!.close(1006);

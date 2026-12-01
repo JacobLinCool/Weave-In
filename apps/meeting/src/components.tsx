@@ -396,12 +396,12 @@ export function SidePanel({
     <aside className="side-panel" aria-label="Meeting panel">
       <div className="side-panel__tabs" role="tablist">
         <button role="tab" type="button" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'is-active' : ''} onClick={() => onTabChange('chat')}>
-          <MessageSquare size={15} /> Room{messages.length > 0 && <em>{messages.length}</em>}
+          <MessageSquare size={15} aria-hidden="true" /> <span>Room</span>{messages.length > 0 && <em>{messages.length}</em>}
         </button>
         <button role="tab" type="button" aria-selected={tab === 'transcript'} className={tab === 'transcript' ? 'is-active' : ''} onClick={() => onTabChange('transcript')}>
-          <Captions size={15} /> Transcript{transcript.length > 0 && <em>{transcript.length}</em>}
+          <Captions size={15} aria-hidden="true" /> <span>Transcript</span>{transcript.length > 0 && <em>{transcript.length}</em>}
         </button>
-        <button data-private-tab role="tab" type="button" aria-selected={tab === 'assistant'} className={tab === 'assistant' ? 'is-active' : ''} onClick={() => onTabChange('assistant')}><Bot size={15} /> Muse{unread && <span className="private-unread" aria-label="Unread reminders" />}</button>
+        <button data-private-tab role="tab" type="button" aria-selected={tab === 'assistant'} className={tab === 'assistant' ? 'is-active' : ''} onClick={() => onTabChange('assistant')}><Bot size={15} aria-hidden="true" /> <span>Muse</span>{unread && <span className="private-unread" aria-label="Unread reminders" />}</button>
       </div>
       {tab === 'assistant'  ? <div className="personal-chat-panel"><PrivateNoticeHistory store={privateNotices} monitor={autoReminders} {...noticeActions} />{agentPanel}</div> : tab === 'chat'
         ? <div className="room-chat-panel">{groupPanel}<ChatPanel messages={messages} files={files} joinedAt={joinedAt} onSend={onSendChat} onShareFiles={onShareFiles} onDownloadFile={onDownloadFile} /></div>
