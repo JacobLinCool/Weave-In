@@ -234,6 +234,13 @@ export function App(): ReactNode {
     setCaptions((current) => current[speaker]?.final === false ? omitKey(current, speaker) : current);
   };
 
+  const clearRemoteInterimCaptions = (): void => {
+    setInterims(current => current[SELF] ? { [SELF]: current[SELF] } : {});
+    setCaptions(current => Object.fromEntries(Object.entries(current).filter(
+      ([speaker, caption]) => speaker === SELF || caption.final,
+    )));
+  };
+
   const currentMediaState = (): PeerMediaState => ({
     cameraStreamId: localStreamRef.current?.id ?? null,
     screenStreamId: screenStreamRef.current?.id ?? null,
@@ -613,10 +620,7 @@ export function App(): ReactNode {
           agentRef.current?.connectionRestored();
           if (roomInterrupted.current) {
             setRoomRestored(true);
-            setInterims(current => current[SELF] ? { [SELF]: current[SELF] } : {});
-            setCaptions(current => Object.fromEntries(Object.entries(current).filter(
-              ([speaker, caption]) => speaker === SELF || caption.final,
-            )));
+            clearRemoteInterimCaptions();
           }
           roomInterrupted.current = false;
           setReconnecting(false);
@@ -686,11 +690,13 @@ export function App(): ReactNode {
           fileShareRef.current?.announceTo(peerId);
           replayHistoryTo(peerId);
         },
+        onPeerChannelClosed: clearInterimCaption,
         onPeerChannel: (peerId, channel) => {
           if (!fileShareRef.current?.handleChannel(peerId, channel)) channel.close();
         },
         onPeerMessage: handlePeerMessage,
         onReconnecting: () => {
+          if (!roomInterrupted.current) clearRemoteInterimCaptions();
           agentRef.current?.connectionLost();
           autoReminders.stop();
           roomInterrupted.current = true;

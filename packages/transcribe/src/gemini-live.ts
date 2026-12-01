@@ -20,6 +20,7 @@ const STOP_FINALIZATION_MS = 900;
 const MAX_QUEUED_CHUNKS = 100;
 const RETRY_INITIAL_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
+const MAX_CREDENTIAL_REFRESH_FAILURES = 3;
 
 export interface GeminiLiveDependencies {
   createWebSocket(url: string): WebSocket;
@@ -49,6 +50,7 @@ export class GeminiLiveTranscriber implements LiveTranscriber {
   #fatalErrorReported = false;
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #retryAttempt = 0;
+  #credentialRefreshFailures = 0;
   #reconnecting = false;
   #rotating = false;
   #cancelSetup: (() => void) | null = null;
@@ -115,6 +117,7 @@ export class GeminiLiveTranscriber implements LiveTranscriber {
 
   async #connect(reason: 'initial' | 'rotation'): Promise<void> {
     const credential = await this.#resolveCredential(reason);
+    this.#credentialRefreshFailures = 0;
     if (this.#stopping) throw new TranscribeError('ABORTED', 'Transcription stopped.');
     const url = endpointForCredential(credential);
     const socket = this.#dependencies.createWebSocket(url);
@@ -335,7 +338,13 @@ export class GeminiLiveTranscriber implements LiveTranscriber {
     try {
       // Ephemeral credentials are single-use: ask the provider on every attempt.
       await this.#connect('rotation');
-    } catch {
+    } catch (error) {
+      if (error instanceof TranscribeError &&
+          (error.code === 'CREDENTIAL_PROVIDER_FAILED' || error.code === 'INVALID_CREDENTIAL') &&
+          ++this.#credentialRefreshFailures >= MAX_CREDENTIAL_REFRESH_FAILURES) {
+        this.#reportFatal('CREDENTIAL_REFRESH_FAILED', 'Could not refresh caption access.');
+        return;
+      }
       this.#scheduleReconnect();
     } finally {
       this.#reconnecting = false;

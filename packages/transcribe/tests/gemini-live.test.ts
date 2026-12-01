@@ -198,6 +198,23 @@ describe('Gemini connection recovery', () => {
     await h.stop();
   });
 
+  it('surfaces a retryable failure after three unsuccessful credential refreshes', async () => {
+    const h = await recoveryHarness();
+    h.provider.mockRejectedValue(new Error('secret provider response'));
+    h.sockets[0]!.close(1011);
+    await vi.advanceTimersByTimeAsync(13_999);
+    expect(h.provider).toHaveBeenCalledTimes(3);
+    expect(h.observed.onFatalError).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.observed.onFatalError).toHaveBeenCalledExactlyOnceWith(
+      'CREDENTIAL_REFRESH_FAILED', 'Could not refresh caption access.',
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.provider).toHaveBeenCalledTimes(4);
+    expect(h.sockets).toHaveLength(1);
+    await h.stop();
+  });
+
   it('cancels a pending retry when stopped', async () => {
     const h = await recoveryHarness();
     h.sockets[0]!.close(1006);

@@ -255,14 +255,14 @@ export function RoomHeader({
         </button>
       </header>
       <div className="room-notices">
-        <div className={reconnecting ? 'room-connection room-notice' : 'room-connection visually-hidden'} role="status">
-          {reconnecting ? 'Room connection interrupted. Reconnecting automatically. Your history stays here.' :
-            roomRestored ? 'Room connection restored.' : ''}
+        <div className={`room-connection room-notice${reconnecting ? ' is-reconnecting' : ''}`} role="status">
+          {reconnecting ? 'Room connection interrupted. Reconnecting automatically.' :
+            roomRestored ? 'Room connection restored.' : 'Room connected'}
         </div>
         {problem && (
           <div className="caption-problem room-notice">
             <AlertCircle size={16} aria-hidden="true" />
-            <span id="caption-problem-detail">{problem.message}</span>
+            <span id="caption-problem-detail" title={problem.message}>{problem.message}</span>
             {problem.code !== 'NO_MICROPHONE' && (
               <button type="button" onClick={() => {
                 captionToggle.current?.focus();
