@@ -12,7 +12,12 @@ export async function requestTranscriptionToken(signal?: AbortSignal): Promise<I
     credentials: 'same-origin',
   });
   if (response.status === 503) {
-    throw new Error('Speech transcription is unavailable: no provider is configured.');
+    const payload: unknown = await response.json().catch(() => null);
+    const code = payload && typeof payload === 'object' && 'code' in payload ? payload.code : null;
+    if (code === 'TOKEN_SERVICE_UNAVAILABLE') {
+      throw new Error('Speech transcription is unavailable: no provider is configured.');
+    }
+    throw new Error('Speech transcription is temporarily unavailable. Please try again.');
   }
   if (!response.ok) throw new Error('The meeting could not obtain a temporary transcription token.');
   const payload: unknown = await response.json();

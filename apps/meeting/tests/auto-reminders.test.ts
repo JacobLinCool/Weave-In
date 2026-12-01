@@ -177,6 +177,27 @@ describe('automatic private monitoring', () => {
     expect(f.notices.getSnapshot().notices).toHaveLength(0);
     f.monitor.stop();
   });
+  it('backs off on a malformed notice even when new speech makes the response stale', async () => {
+    let resolve!: (response: Response) => void;
+    const f = setup(vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => new Promise((done) => { resolve = done; }))
+      .mockResolvedValueOnce(Response.json({ notice: null })));
+    try {
+      const pending = f.monitor.check(1000);
+      f.say('We tested recovery; no data loss.');
+      resolve(Response.json({ notice: {} }));
+      await pending;
+      expect(f.monitor.getSnapshot().status).toBe('unavailable');
+      await f.monitor.check(31000);
+      expect(f.request).toHaveBeenCalledTimes(1);
+      await f.monitor.check(61000);
+      expect(f.request).toHaveBeenCalledTimes(2);
+      expect(f.monitor.getSnapshot().status).toBe('watching');
+      expect(f.notices.getSnapshot().notices).toHaveLength(0);
+    } finally {
+      f.monitor.stop();
+    }
+  });
   it('retries provider failures with backoff', async () => {
     const f = setup(vi.fn<typeof fetch>(async () => new Response('', { status: 503 })));
     try {
@@ -190,6 +211,27 @@ describe('automatic private monitoring', () => {
       f.monitor.stop();
     }
   });
+  it.each([{}, { notice: false }, { notice: [] }, { notice: {} }])(
+    'retries the same transcript batch after a malformed success response %j',
+    async (body) => {
+      const f = setup(vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(body))
+        .mockResolvedValueOnce(Response.json({ notice: null })));
+      try {
+        await f.monitor.check(1000);
+        expect(f.monitor.getSnapshot().status).toBe('unavailable');
+        await f.monitor.check(60999);
+        expect(f.request).toHaveBeenCalledTimes(1);
+        await f.monitor.check(61000);
+        expect(f.request).toHaveBeenCalledTimes(2);
+        expect(f.request.mock.calls[1]?.[1]?.body).toBe(f.request.mock.calls[0]?.[1]?.body);
+        expect(f.monitor.getSnapshot().status).toBe('watching');
+        expect(f.notices.getSnapshot().notices).toHaveLength(0);
+      } finally {
+        f.monitor.stop();
+      }
+    },
+  );
   it('treats no-event results as silence and does not retry until new records', async () => {
     const f = setup(vi.fn<typeof fetch>(async () => Response.json({ notice: null })));
     try {
