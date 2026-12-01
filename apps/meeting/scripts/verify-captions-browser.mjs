@@ -305,6 +305,7 @@ async function journey(width, height) {
         assert.ok(snapshot.caption.height >= 44);
         assert.equal(snapshot.controls.clippedText, false);
         assert.equal(snapshot.tileColumns, width < 600 ? 1 : 2);
+        assert.equal(snapshot.tiles.height, row.normalLayout.tiles.height);
       }
     }
     row.liveRegions = (await page.evaluate(() => window.__measure.live)).filter(entry => !entry.class.includes('timer'));

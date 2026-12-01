@@ -254,22 +254,24 @@ export function RoomHeader({
           <PhoneOff size={17} /><span>Leave</span>
         </button>
       </header>
-      <div className={reconnecting ? 'room-connection room-notice' : 'room-connection visually-hidden'} role="status">
-        {reconnecting ? 'Room connection interrupted. Reconnecting automatically. Your history stays here.' :
-          roomRestored ? 'Room connection restored.' : ''}
-      </div>
-      {problem && (
-        <div className="caption-problem room-notice">
-          <AlertCircle size={16} aria-hidden="true" />
-          <span id="caption-problem-detail">{problem.message}</span>
-          {problem.code !== 'NO_MICROPHONE' && (
-            <button type="button" onClick={() => {
-              captionToggle.current?.focus();
-              onRetryCaptions();
-            }}>Retry captions</button>
-          )}
+      <div className="room-notices">
+        <div className={reconnecting ? 'room-connection room-notice' : 'room-connection visually-hidden'} role="status">
+          {reconnecting ? 'Room connection interrupted. Reconnecting automatically. Your history stays here.' :
+            roomRestored ? 'Room connection restored.' : ''}
         </div>
-      )}
+        {problem && (
+          <div className="caption-problem room-notice">
+            <AlertCircle size={16} aria-hidden="true" />
+            <span id="caption-problem-detail">{problem.message}</span>
+            {problem.code !== 'NO_MICROPHONE' && (
+              <button type="button" onClick={() => {
+                captionToggle.current?.focus();
+                onRetryCaptions();
+              }}>Retry captions</button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
