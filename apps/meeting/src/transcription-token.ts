@@ -3,8 +3,9 @@ import type { TranscriptionProvider } from '@weave-in/transcribe';
 export interface IssuedToken { provider: TranscriptionProvider; token: string }
 
 export async function requestTranscriptionToken(signal?: AbortSignal): Promise<IssuedToken> {
+  const timeout = AbortSignal.timeout(10_000);
   const response = await fetch('/api/transcription-token', {
-    ...(signal ? { signal } : {}),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}',
