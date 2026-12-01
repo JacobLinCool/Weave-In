@@ -32,6 +32,7 @@ const layout = (page) => page.evaluate(() => {
     viewport: [innerWidth, innerHeight], documentWidth: document.documentElement.scrollWidth,
     caption: bounds('.caption-status'), label: bounds('.caption-status > span'),
     controls: bounds('.meeting-controls'), tiles: bounds('.video-grid'),
+    tileColumns: getComputedStyle(document.querySelector('.video-grid')).gridTemplateColumns.split(' ').length,
   };
 });
 
@@ -55,7 +56,10 @@ async function participant(viewport, mobile = false) {
     }
     if (url.pathname === '/api/transcription-token') {
       tokenRequests += 1;
-      if (gate) await gate.promise;
+      if (gate) {
+        gate.started.resolve();
+        await gate.response.promise;
+      }
       return unavailable ? route.fulfill({ status: 503, json: { code: 'TOKEN_SERVICE_UNAVAILABLE' } }) :
         route.fulfill({ json: { provider: 'gemini', token: 'synthetic-caption-fixture' } });
     }
@@ -114,8 +118,11 @@ async function participant(viewport, mobile = false) {
   page.on('pageerror', error => errors.push(error.message));
   return {
     context, page, service, errors, fail: value => { unavailable = value; },
-    hold: () => { gate = Promise.withResolvers(); },
-    release: () => { gate?.resolve(); gate = null; },
+    hold: () => {
+      gate = { started: Promise.withResolvers(), response: Promise.withResolvers() };
+      return gate.started.promise;
+    },
+    release: () => { gate?.response.resolve(); gate = null; },
     requestCount: () => tokenRequests,
   };
 }
@@ -262,11 +269,13 @@ async function journey(width, height) {
       assert.equal(await captions.getAttribute('aria-pressed'), 'true');
       await page.keyboard.press('Space');
       await waitText(page, '.caption-status', 'Captions off');
-      guest.hold();
+      const pendingRequest = guest.hold();
       const requestCount = guest.requestCount();
+      const request = page.waitForRequest(entry => entry.url().endsWith('/api/transcription-token'));
       await page.keyboard.press('Space');
       await waitText(page, '.caption-status', 'Captions starting');
-      await page.waitForTimeout(200);
+      await request;
+      await pendingRequest;
       assert.equal(guest.requestCount(), requestCount + 1);
       await page.keyboard.press('Space');
       guest.release();
@@ -294,6 +303,8 @@ async function journey(width, height) {
         assert.equal(snapshot.label.clippedText, false);
         assert.ok(snapshot.caption.x + snapshot.caption.width <= width);
         assert.ok(snapshot.caption.height >= 44);
+        assert.equal(snapshot.controls.clippedText, false);
+        assert.equal(snapshot.tileColumns, width < 600 ? 1 : 2);
       }
     }
     row.liveRegions = (await page.evaluate(() => window.__measure.live)).filter(entry => !entry.class.includes('timer'));
