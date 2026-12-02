@@ -174,7 +174,7 @@ async function participant(viewport, mobile = false) {
       const attempt = pendingSetups.shift();
       if (attempt?.setup === 401) {
         socket.send(JSON.stringify({ error: { code: 401, status: 'UNAUTHENTICATED', message: 'Synthetic credential rejected' } }));
-      } else {
+      } else if (attempt?.setup !== 'stall') {
         socket.send(JSON.stringify({ setupComplete: {} }));
       }
       if (attempt) {
@@ -335,14 +335,24 @@ async function verifyTabKeys(page, row) {
   await tabTo(page, room);
   const initial = row.initialTabGeometry = await tabGeometry(page);
   const steps = row.tabKeys = [];
+  const shortPhone = row.width <= 640 && row.height <= 740;
   const assertMeetingInViewport = (snapshot, action) => {
     const message = `${row.width} ${action}`;
-    assert.equal(snapshot.scrollY, 0, message);
-    assert.equal(snapshot.shellScroll, 0, message);
-    for (const element of snapshot.meeting) {
+    const scroll = snapshot.scrollY + snapshot.shellScroll;
+    if (!shortPhone) assert.equal(scroll, 0, message);
+    for (const [index, element] of snapshot.meeting.entries()) {
+      const before = initial.meeting[index];
+      assert.equal(element.top + scroll, before.top + initial.scrollY + initial.shellScroll, message);
+      assert.equal(element.bottom - element.top, before.bottom - before.top, message);
+      if (shortPhone && element.top < 0 && index < 4) continue; // A small reveal can scroll the room header.
       assert.ok(element.inViewport && element.hit, `${message}: ${element.label} is visible`);
     }
-    assert.deepEqual(snapshot.meeting, initial.meeting, `${message}: the meeting layout stays in place`);
+  };
+  const assertMuseIntroVisible = async () => {
+    if (!shortPhone) return;
+    const intro = page.getByRole('tabpanel', { name: /^Muse/ }).getByRole('heading', { name: 'Muse', exact: true });
+    const box = await intro.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= row.height, 'Muse heading is visible immediately');
   };
   for (const [key, name] of [
     ['ArrowLeft', 'Muse'], ['ArrowRight', 'Room'], ['End', 'Muse'], ['Home', 'Room'],
@@ -362,6 +372,7 @@ async function verifyTabKeys(page, row) {
     assertMeetingInViewport(step.geometry, key);
     assertFocusInViewport(step.geometry, key);
     assert.equal(isFocused, true, key);
+    if (name === 'Muse') await assertMuseIntroVisible();
     assert.equal(await tab.getAttribute('aria-selected'), 'true');
     assert.equal(await page.getByRole('tab').locator('xpath=self::*[@tabindex="0"]').count(), 1);
     assert.equal(step.focus.focusVisible, true);
@@ -375,6 +386,7 @@ async function verifyTabKeys(page, row) {
   await muse[pointer]();
   assert.equal(await muse.getAttribute('aria-selected'), 'true');
   assertMeetingInViewport(await tabGeometry(page), pointer);
+  await assertMuseIntroVisible();
   // Navigate back through the tablist with the keyboard so the panel receives
   // native Tab focus, even on platforms where tapping a button doesn't focus it.
   await tabTo(page, muse);
@@ -754,6 +766,41 @@ async function verifySetupRetries(guest, host, row) {
   await tabTo(page, captions);
   await page.keyboard.press('Enter');
   await waitText(page, '.caption-status', 'Captions on');
+
+  if (expectViewportFixes && row.width === 320) {
+    const started = performance.now();
+    const elapsed = () => Math.round(performance.now() - started);
+    const trace = row.setupRecovery.manualWhileConnecting = [];
+    const pending = guest.planAttempts([[200, 'stall']], trace, elapsed);
+    await guest.service.at(-1).close({ code: 1011, reason: 'Synthetic stalled setup' });
+    await pending;
+    await retry.waitFor();
+    assert.match(await status(page).innerText(), /reconnecting/i);
+    const retryOfferedMs = elapsed();
+    assert.ok(retryOfferedMs < 9_000, 'manual retry is available before setup times out');
+    await page.screenshot({ path: `${output}/320-caption-early-retry.png` });
+    guest.planAttempts([[200, 'complete']], trace, elapsed);
+    await tabTo(page, retry);
+    await page.keyboard.press('Enter');
+    assert.equal((await focused(page)).label, 'Captions');
+    await waitText(page, '.caption-status', 'Captions on');
+    const final = 'A manually restarted caption reached the other participant.';
+    send(guest, final, true);
+    await history.getByText(final, { exact: true }).waitFor();
+    trace.push({ retryOfferedMs, recoveredMs: elapsed(), finalAtPeer: final });
+
+    const autoRecovery = row.setupRecovery.automaticWhileRetryFocused = [];
+    const autoPending = guest.planAttempts([[200, 'stall']], autoRecovery, elapsed);
+    await guest.service.at(-1).close({ code: 1011, reason: 'Synthetic stalled setup' });
+    await autoPending;
+    await retry.waitFor();
+    await tabTo(page, retry);
+    guest.service.at(-1).send(JSON.stringify({ setupComplete: {} }));
+    await waitText(page, '.caption-status', 'Captions on');
+    assert.equal(await retry.isVisible(), false);
+    assert.equal((await focused(page)).label, 'Captions', 'automatic recovery hands focus back to Captions');
+    autoRecovery.push({ focus: await focused(page) });
+  }
 
   for (const [name, attempts] of [
     ['transient', [[503], [200, 'complete']]],

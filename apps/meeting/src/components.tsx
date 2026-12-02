@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { MAX_CHAT_CHARACTERS, MAX_FILE_BYTES, MAX_PARTICIPANTS, normalizeChatText } from './protocol';
 import { Brand } from './brand';
 import { formatBytes, type SharedFile } from './file-share';
@@ -35,6 +35,7 @@ import { observeVoiceActivity } from './voice-activity';
 import { MeetingTimer } from './meeting-timer';
 
 const CAPTION_LINGER_MS = 6_000;
+const CAPTION_MANUAL_RETRY_DELAY_MS = 5_000;
 const CAPTION_ANNOUNCEMENT_INTERVAL_MS = 1_000;
 
 export interface CaptionState {
@@ -212,6 +213,26 @@ export function RoomHeader({
   const label = !captionsEnabled ? 'Captions off' :
     captionPaused ? 'Captions paused' : captionStatusLabel(transcription);
   const problem = captionsEnabled && !captionPaused ? transcription.error : null;
+  const connecting = captionsEnabled && !captionPaused &&
+    (transcription.status === 'starting' || transcription.status === 'reconnecting');
+  const [connectionSlow, setConnectionSlow] = useState(false);
+  const [manualRetryAttempt, setManualRetryAttempt] = useState(0);
+  useEffect(() => {
+    if (!connecting) {
+      setConnectionSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setConnectionSlow(true), CAPTION_MANUAL_RETRY_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [connecting, manualRetryAttempt]);
+  const detail = problem?.message ??
+    (connecting && connectionSlow ? 'Caption connection is taking longer than usual.' : null);
+  const retainCaptionFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button) captionToggle.current?.focus({ preventScroll: true });
+    };
+  }, []);
   const copy = (): void => {
     onCopy();
     setCopied(true);
@@ -232,14 +253,14 @@ export function RoomHeader({
             type="button"
             aria-label="Captions"
             aria-pressed={captionsEnabled}
-            aria-describedby={problem ? 'caption-control-description caption-problem-detail' : 'caption-control-description'}
+            aria-describedby={detail ? 'caption-control-description caption-problem-detail' : 'caption-control-description'}
             onClick={onToggleCaptions}
           >
             <Captions size={16} aria-hidden="true" />
             <span>{label}</span>
           </button>
           <span id="caption-control-description" hidden>Transcribe your microphone and share the text with the room.</span>
-          <span className="visually-hidden" role="status">{problem ? `${label}. ${problem.message}` : label}</span>
+          <span className="visually-hidden" role="status">{detail ? `${label}. ${detail}` : label}</span>
           {startedAt !== null && <MeetingTimer startedAt={startedAt} />}
         </div>
         <div className="room-header__spacer" />
@@ -259,12 +280,14 @@ export function RoomHeader({
           {reconnecting ? 'Room connection interrupted. Reconnecting automatically.' :
             roomRestored ? 'Room connection restored.' : 'Room connected'}
         </div>
-        {problem && (
+        {detail && (
           <div className="caption-problem room-notice">
             <AlertCircle size={16} aria-hidden="true" />
-            <span id="caption-problem-detail" title={problem.message}>{problem.message}</span>
-            {problem.code !== 'NO_MICROPHONE' && (
-              <button type="button" onClick={() => {
+            <span id="caption-problem-detail" title={detail}>{detail}</span>
+            {problem?.code !== 'NO_MICROPHONE' && (
+              <button ref={retainCaptionFocus} type="button" onClick={() => {
+                setConnectionSlow(false);
+                setManualRetryAttempt(attempt => attempt + 1);
                 captionToggle.current?.focus();
                 onRetryCaptions();
               }}>Retry captions</button>
@@ -399,8 +422,14 @@ export function SidePanel({
   const noticeState = useSyncExternalStore(privateNotices.subscribe, privateNotices.getSnapshot);
   const unread = noticeState.notices.some(n => !n.read);
   const panelId = useId();
+  const tabList = useRef<HTMLDivElement>(null);
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const counts = { chat: messages.length, transcript: transcript.length, assistant: 0 };
+
+  useLayoutEffect(() => {
+    if (tab !== 'assistant' || !window.matchMedia('(max-width: 640px) and (max-height: 740px)').matches) return;
+    tabList.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
 
   const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -427,7 +456,7 @@ export function SidePanel({
 
   return (
     <aside className="side-panel" aria-label="Meeting panel">
-      <div className="side-panel__tabs" role="tablist" aria-label="Meeting panels">
+      <div ref={tabList} className="side-panel__tabs" role="tablist" aria-label="Meeting panels">
         {SIDE_PANEL_TABS.map(({ key, label, Icon }, index) => (
           <button
             key={key}
