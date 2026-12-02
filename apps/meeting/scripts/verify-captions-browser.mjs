@@ -339,12 +339,11 @@ async function verifyTabKeys(page, row) {
   const assertMeetingInViewport = (snapshot, action) => {
     const message = `${row.width} ${action}`;
     const scroll = snapshot.scrollY + snapshot.shellScroll;
-    if (!shortPhone) assert.equal(scroll, 0, message);
+    assert.equal(scroll, 0, message);
     for (const [index, element] of snapshot.meeting.entries()) {
       const before = initial.meeting[index];
       assert.equal(element.top + scroll, before.top + initial.scrollY + initial.shellScroll, message);
       assert.equal(element.bottom - element.top, before.bottom - before.top, message);
-      if (shortPhone && element.top < 0 && index < 4) continue; // A small reveal can scroll the room header.
       assert.ok(element.inViewport && element.hit, `${message}: ${element.label} is visible`);
     }
   };

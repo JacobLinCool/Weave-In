@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { MAX_CHAT_CHARACTERS, MAX_FILE_BYTES, MAX_PARTICIPANTS, normalizeChatText } from './protocol';
 import { Brand } from './brand';
 import { formatBytes, type SharedFile } from './file-share';
@@ -422,14 +422,8 @@ export function SidePanel({
   const noticeState = useSyncExternalStore(privateNotices.subscribe, privateNotices.getSnapshot);
   const unread = noticeState.notices.some(n => !n.read);
   const panelId = useId();
-  const tabList = useRef<HTMLDivElement>(null);
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const counts = { chat: messages.length, transcript: transcript.length, assistant: 0 };
-
-  useLayoutEffect(() => {
-    if (tab !== 'assistant' || !window.matchMedia('(max-width: 640px) and (max-height: 740px)').matches) return;
-    tabList.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [tab]);
 
   const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -456,7 +450,7 @@ export function SidePanel({
 
   return (
     <aside className="side-panel" aria-label="Meeting panel">
-      <div ref={tabList} className="side-panel__tabs" role="tablist" aria-label="Meeting panels">
+      <div className="side-panel__tabs" role="tablist" aria-label="Meeting panels">
         {SIDE_PANEL_TABS.map(({ key, label, Icon }, index) => (
           <button
             key={key}
