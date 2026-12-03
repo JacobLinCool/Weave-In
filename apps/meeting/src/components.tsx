@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { MAX_CHAT_CHARACTERS, MAX_FILE_BYTES, MAX_PARTICIPANTS, normalizeChatText } from './protocol';
 import { Brand } from './brand';
 import { formatBytes, type SharedFile } from './file-share';
@@ -35,6 +35,8 @@ import { observeVoiceActivity } from './voice-activity';
 import { MeetingTimer } from './meeting-timer';
 
 const CAPTION_LINGER_MS = 6_000;
+const CAPTION_MANUAL_RETRY_DELAY_MS = 5_000;
+const CAPTION_ANNOUNCEMENT_INTERVAL_MS = 1_000;
 
 export interface CaptionState {
   text: string;
@@ -76,7 +78,7 @@ export interface LiveInterim {
 }
 
 export interface TranscriptionView {
-  status: TranscriptionStatus;
+  status: TranscriptionStatus | 'reconnecting';
   error: { code: string; message: string } | null;
 }
 
@@ -140,10 +142,39 @@ function CaptionBubble({ caption }: { caption: CaptionState | null }): ReactNode
   }, [caption]);
   if (!caption?.text || (caption.final && expiredAt === caption.at)) return null;
   return (
-    <p className={`tile-caption ${caption.final ? '' : 'is-interim'}`} aria-live="polite" data-testid="tile-caption">
+    <p className={`tile-caption ${caption.final ? '' : 'is-interim'}`} data-testid="tile-caption">
       {caption.text}
     </p>
   );
+}
+
+export interface CaptionAnnouncements {
+  enqueue(name: string, text: string): void;
+}
+
+/** Keep partial words visual and group finalized speech into one polite update per interval. */
+export function CaptionAnnouncer({ ref }: { ref: Ref<CaptionAnnouncements> }): ReactNode {
+  const queue = useRef<string[]>([]);
+  const timer = useRef<number | undefined>(undefined);
+  const [batch, setBatch] = useState({ count: 0, text: '' });
+  useImperativeHandle(ref, () => ({
+    enqueue(name, text) {
+      if (!text.trim()) return;
+      queue.current.push(`${name}: ${text}`);
+      if (timer.current !== undefined) return;
+      timer.current = window.setTimeout(() => {
+        timer.current = undefined;
+        const text = queue.current.join(' ');
+        queue.current = [];
+        setBatch(current => ({ count: current.count + 1, text }));
+      }, CAPTION_ANNOUNCEMENT_INTERVAL_MS);
+    },
+  }), []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  return <div className="visually-hidden caption-announcer" aria-live="polite" aria-atomic="true">
+    <span key={batch.count}>{batch.text}</span>
+  </div>;
 }
 
 export function RoomHeader({
@@ -151,6 +182,12 @@ export function RoomHeader({
   startedAt,
   people,
   transcription,
+  captionsEnabled,
+  captionPaused,
+  reconnecting,
+  roomRestored,
+  onToggleCaptions,
+  onRetryCaptions,
   onOpenSettings,
   onCopy,
   onLeave,
@@ -159,48 +196,106 @@ export function RoomHeader({
   startedAt: number | null;
   people: number;
   transcription: TranscriptionView;
+  captionsEnabled: boolean;
+  captionPaused: boolean;
+  reconnecting: boolean;
+  roomRestored: boolean;
+  onToggleCaptions(): void;
+  onRetryCaptions(): void;
   onOpenSettings(): void;
   onCopy(): void;
   onLeave(): void;
 }): ReactNode {
   const [copied, setCopied] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const captionToggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  const label = !captionsEnabled ? 'Captions off' :
+    captionPaused ? 'Captions paused' : captionStatusLabel(transcription);
+  const problem = captionsEnabled && !captionPaused ? transcription.error : null;
+  const connecting = captionsEnabled && !captionPaused &&
+    (transcription.status === 'starting' || transcription.status === 'reconnecting');
+  const [connectionSlow, setConnectionSlow] = useState(false);
+  const [manualRetryAttempt, setManualRetryAttempt] = useState(0);
+  useEffect(() => {
+    if (!connecting) {
+      setConnectionSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setConnectionSlow(true), CAPTION_MANUAL_RETRY_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [connecting, manualRetryAttempt]);
+  const detail = problem?.message ??
+    (connecting && connectionSlow ? 'Caption connection is taking longer than usual.' : null);
+  const retainCaptionFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button) captionToggle.current?.focus({ preventScroll: true });
+    };
+  }, []);
   const copy = (): void => {
     onCopy();
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1_600);
   };
   return (
-    <header className="room-header">
-      <Brand compact />
-      <div className="room-header__identity">
-        <span className="data-label">Room</span>
-        <strong className="room-code">{roomCode}</strong>
-      </div>
-      <div className="room-header__status">
-        <div
-          className={`caption-status is-${transcription.status}`}
-          role="status"
-          aria-live="polite"
-          title={captionStatusDescription(transcription)}
-        >
-          <Captions size={14} />
-          <i className="caption-status__dot" aria-hidden="true" />
-          <span>{captionStatusLabel(transcription)}</span>
+    <div className="room-top">
+      <header className="room-header">
+        <Brand compact />
+        <h1 className="room-header__identity" tabIndex={-1} ref={title}>
+          <span className="data-label">Room</span>
+          <strong className="room-code">{roomCode}</strong>
+        </h1>
+        <div className="room-header__status">
+          <button
+            ref={captionToggle}
+            className={`caption-status is-${!captionsEnabled ? 'off' : captionPaused ? 'paused' : transcription.status}`}
+            type="button"
+            aria-label="Captions"
+            aria-pressed={captionsEnabled}
+            aria-describedby={detail ? 'caption-control-description caption-problem-detail' : 'caption-control-description'}
+            onClick={onToggleCaptions}
+          >
+            <Captions size={16} aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+          <span id="caption-control-description" hidden>Transcribe your microphone and share the text with the room.</span>
+          <span className="visually-hidden" role="status">{detail ? `${label}. ${detail}` : label}</span>
+          {startedAt !== null && <MeetingTimer startedAt={startedAt} />}
         </div>
-        {startedAt !== null && <MeetingTimer startedAt={startedAt} />}
+        <div className="room-header__spacer" />
+        <span className="people-count"><Users size={15} /> {people}/{MAX_PARTICIPANTS}</span>
+        <button className="icon-button" type="button" onClick={onOpenSettings} aria-label="Settings" title="Settings">
+          <Settings size={17} />
+        </button>
+        <button className="icon-button icon-button--wide" type="button" onClick={copy} aria-label="Copy meeting link" title="Copy an invite link that opens this room">
+          {copied ? <Check size={17} /> : <Link size={17} />}<span>{copied ? 'Link copied' : 'Copy link'}</span>
+        </button>
+        <button className="icon-button icon-button--danger icon-button--leave" type="button" onClick={onLeave} aria-label="Leave meeting">
+          <PhoneOff size={17} /><span>Leave</span>
+        </button>
+      </header>
+      <div className="room-notices">
+        <div className={`room-connection room-notice${reconnecting ? ' is-reconnecting' : ''}`} role="status">
+          {reconnecting ? 'Room connection interrupted. Reconnecting automatically.' :
+            roomRestored ? 'Room connection restored.' : 'Room connected'}
+        </div>
+        {detail && (
+          <div className="caption-problem room-notice">
+            <AlertCircle size={16} aria-hidden="true" />
+            <span id="caption-problem-detail" title={detail}>{detail}</span>
+            {problem?.code !== 'NO_MICROPHONE' && (
+              <button ref={retainCaptionFocus} type="button" onClick={() => {
+                setConnectionSlow(false);
+                setManualRetryAttempt(attempt => attempt + 1);
+                captionToggle.current?.focus();
+                onRetryCaptions();
+              }}>Retry captions</button>
+            )}
+          </div>
+        )}
       </div>
-      <div className="room-header__spacer" />
-      <span className="people-count"><Users size={15} /> {people}/{MAX_PARTICIPANTS}</span>
-      <button className="icon-button" type="button" onClick={onOpenSettings} aria-label="Settings" title="Settings">
-        <Settings size={17} />
-      </button>
-      <button className="icon-button icon-button--wide" type="button" onClick={copy} aria-label="Copy meeting link" title="Copy an invite link that opens this room">
-        {copied ? <Check size={17} /> : <Link size={17} />}<span>{copied ? 'Link copied' : 'Copy link'}</span>
-      </button>
-      <button className="icon-button icon-button--danger icon-button--leave" type="button" onClick={onLeave} aria-label="Leave meeting">
-        <PhoneOff size={17} /><span>Leave</span>
-      </button>
-    </header>
+    </div>
   );
 }
 
@@ -285,6 +380,12 @@ export function MeetingControls({
   );
 }
 
+const SIDE_PANEL_TABS = [
+  { key: 'chat', label: 'Room', Icon: MessageSquare },
+  { key: 'transcript', label: 'Transcript', Icon: Captions },
+  { key: 'assistant', label: 'Muse', Icon: Bot },
+] as const;
+
 export function SidePanel({
   agentPanel,
   groupPanel,
@@ -320,20 +421,68 @@ export function SidePanel({
 }): ReactNode {
   const noticeState = useSyncExternalStore(privateNotices.subscribe, privateNotices.getSnapshot);
   const unread = noticeState.notices.some(n => !n.read);
+  const panelId = useId();
+  const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const counts = { chat: messages.length, transcript: transcript.length, assistant: 0 };
+
+  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const last = SIDE_PANEL_TABS.length - 1;
+    let next: number;
+    switch (event.key) {
+      case 'Home': next = 0; break;
+      case 'End': next = last; break;
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+        const forward = event.key === (rtl ? 'ArrowLeft' : 'ArrowRight');
+        next = (index + (forward ? 1 : last)) % SIDE_PANEL_TABS.length;
+        break;
+      }
+      default: return;
+    }
+    const destination = SIDE_PANEL_TABS[next];
+    if (!destination) return;
+    event.preventDefault();
+    onTabChange(destination.key);
+    tabButtons.current[next]?.focus();
+  };
+
   return (
     <aside className="side-panel" aria-label="Meeting panel">
-      <div className="side-panel__tabs" role="tablist">
-        <button role="tab" type="button" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'is-active' : ''} onClick={() => onTabChange('chat')}>
-          <MessageSquare size={15} /> Room{messages.length > 0 && <em>{messages.length}</em>}
-        </button>
-        <button role="tab" type="button" aria-selected={tab === 'transcript'} className={tab === 'transcript' ? 'is-active' : ''} onClick={() => onTabChange('transcript')}>
-          <Captions size={15} /> Transcript{transcript.length > 0 && <em>{transcript.length}</em>}
-        </button>
-        <button data-private-tab role="tab" type="button" aria-selected={tab === 'assistant'} className={tab === 'assistant' ? 'is-active' : ''} onClick={() => onTabChange('assistant')}><Bot size={15} /> Muse{unread && <span className="private-unread" aria-label="Unread reminders" />}</button>
+      <div className="side-panel__tabs" role="tablist" aria-label="Meeting panels">
+        {SIDE_PANEL_TABS.map(({ key, label, Icon }, index) => (
+          <button
+            key={key}
+            ref={button => { tabButtons.current[index] = button; }}
+            id={`${panelId}-${key}-tab`}
+            data-private-tab={key === 'assistant' ? '' : undefined}
+            role="tab"
+            type="button"
+            aria-controls={`${panelId}-${key}`}
+            aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
+            className={tab === key ? 'is-active' : ''}
+            onClick={() => onTabChange(key)}
+            onKeyDown={event => moveTab(event, index)}
+          >
+            <Icon size={15} aria-hidden="true" />
+            <span>{label}</span>
+            {counts[key] > 0 && <>{' '}<em>{counts[key]}</em></>}
+            {key === 'assistant' && unread && <span className="private-unread" aria-label="Unread reminders" />}
+          </button>
+        ))}
       </div>
-      {tab === 'assistant'  ? <div className="personal-chat-panel"><PrivateNoticeHistory store={privateNotices} monitor={autoReminders} {...noticeActions} />{agentPanel}</div> : tab === 'chat'
-        ? <div className="room-chat-panel">{groupPanel}<ChatPanel messages={messages} files={files} joinedAt={joinedAt} onSend={onSendChat} onShareFiles={onShareFiles} onDownloadFile={onDownloadFile} /></div>
-        : <TranscriptPanel transcript={transcript} interims={interims} joinedAt={joinedAt} />}
+      {SIDE_PANEL_TABS.map(({ key }) => (
+        <div key={key} id={`${panelId}-${key}`} className="side-panel__content" role="tabpanel"
+          aria-labelledby={`${panelId}-${key}-tab`} hidden={tab !== key} tabIndex={0}>
+          {tab === key && (key === 'assistant'
+            ? <div className="personal-chat-panel"><PrivateNoticeHistory store={privateNotices} monitor={autoReminders} {...noticeActions} />{agentPanel}</div>
+            : key === 'chat'
+              ? <div className="room-chat-panel">{groupPanel}<ChatPanel messages={messages} files={files} joinedAt={joinedAt} onSend={onSendChat} onShareFiles={onShareFiles} onDownloadFile={onDownloadFile} /></div>
+              : <TranscriptPanel transcript={transcript} interims={interims} joinedAt={joinedAt} />)}
+        </div>
+      ))}
     </aside>
   );
 }
@@ -349,15 +498,16 @@ export function SettingsDialog({
   onChange(patch: Partial<MeetingSettings>): void;
   onClose(): void;
 }): ReactNode {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const doneButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-  if (!open) return null;
+    const element = dialog.current;
+    if (open && element && !element.open) {
+      element.showModal();
+      return () => element.close();
+    }
+  }, [open]);
 
   const selected = new Set(settings.languageCodes);
   const limitReached = selected.size >= MAX_SELECTED_LANGUAGES;
@@ -370,18 +520,33 @@ export function SettingsDialog({
   };
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <section
-        className="dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-title"
-        data-testid="settings-dialog"
-        onClick={(event) => event.stopPropagation()}
-      >
+    <dialog
+      ref={dialog}
+      className="dialog settings-modal"
+      aria-labelledby="settings-title"
+      data-testid="settings-dialog"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab') return;
+        if (event.shiftKey && event.target === closeButton.current) {
+          event.preventDefault();
+          doneButton.current?.focus();
+        } else if (!event.shiftKey && event.target === doneButton.current) {
+          event.preventDefault();
+          closeButton.current?.focus();
+        }
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) onClose();
+      }}
+    >
+      {open && <>
         <header className="dialog__header">
           <h2 id="settings-title">Settings</h2>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="Close settings" autoFocus>
+          <button ref={closeButton} className="icon-button" type="button" onClick={onClose} aria-label="Close settings" autoFocus>
             <X size={17} />
           </button>
         </header>
@@ -389,12 +554,14 @@ export function SettingsDialog({
         <div className="settings-section">
           <label className="switch-row">
             <span>
-              <strong>Live captions</strong>
-              <small>Transcribe my microphone locally and share the text with the room.</small>
+              <strong id="caption-switch-label">Live captions</strong>
+              <small id="caption-switch-description">Transcribe my microphone and share the text with the room.</small>
             </span>
             <input
               type="checkbox"
               role="switch"
+              aria-labelledby="caption-switch-label"
+              aria-describedby="caption-switch-description"
               checked={settings.captionsEnabled}
               onChange={(event) => onChange({ captionsEnabled: event.target.checked })}
             />
@@ -415,7 +582,7 @@ export function SettingsDialog({
                   <input
                     type="checkbox"
                     checked={checked}
-                    disabled={!checked && limitReached}
+                    disabled={!settings.captionsEnabled || (!checked && limitReached)}
                     onChange={() => toggleLanguage(option.code)}
                   />
                   <span className="language-option__native">{option.native}</span>
@@ -429,18 +596,18 @@ export function SettingsDialog({
         <div className={`settings-section ${settings.captionsEnabled ? '' : 'is-disabled'}`}>
           <h3>Caption style</h3>
           <div className="segmented" role="radiogroup" aria-label="Caption style">
-            <button type="button" role="radio" aria-checked={settings.mode === 'VERBATIM'} onClick={() => onChange({ mode: 'VERBATIM' })}>Verbatim</button>
-            <button type="button" role="radio" aria-checked={settings.mode === 'SMART'} onClick={() => onChange({ mode: 'SMART' })}>Smart</button>
+            <button type="button" role="radio" disabled={!settings.captionsEnabled} aria-checked={settings.mode === 'VERBATIM'} onClick={() => onChange({ mode: 'VERBATIM' })}>Verbatim</button>
+            <button type="button" role="radio" disabled={!settings.captionsEnabled} aria-checked={settings.mode === 'SMART'} onClick={() => onChange({ mode: 'SMART' })}>Smart</button>
           </div>
           <p className="settings-hint">Verbatim keeps every word as spoken. Smart adds punctuation and trims filler words.</p>
         </div>
 
         <footer className="dialog__footer">
           <span className="settings-hint">Saved in this browser. Changes take effect when you close this panel.</span>
-          <button className="primary-button" type="button" onClick={onClose}>Done</button>
+          <button ref={doneButton} className="primary-button" type="button" onClick={onClose}>Done</button>
         </footer>
-      </section>
-    </div>
+      </>}
+    </dialog>
   );
 }
 
@@ -664,25 +831,14 @@ function formatTime(iso: string): string {
 
 function captionStatusLabel(view: TranscriptionView): string {
   switch (view.status) {
+    case 'idle':
     case 'starting': return 'Captions starting…';
+    case 'reconnecting': return 'Captions reconnecting…';
     case 'transcribing': return 'Captions on';
     case 'stopping': return 'Captions stopping…';
     case 'error': return 'Captions unavailable';
     case 'stopped':
-    case 'idle':
     default: return 'Captions off';
-  }
-}
-
-function captionStatusDescription(view: TranscriptionView): string {
-  switch (view.status) {
-    case 'starting': return 'Connecting your microphone to the transcription provider.';
-    case 'transcribing': return 'Your own speech is transcribed locally and shared with the room.';
-    case 'stopping': return 'Transcription is stopping.';
-    case 'error': return view.error?.message ?? 'Transcription stopped unexpectedly.';
-    case 'stopped':
-    case 'idle':
-    default: return 'Transcription is not running.';
   }
 }
 

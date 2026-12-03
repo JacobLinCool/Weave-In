@@ -92,7 +92,7 @@ function TimedNotice({
       remaining.current = Math.max(0, remaining.current - (performance.now() - started));
     };
   }, [paused, notice.id, store]);
-  const focusHistory = () => document.querySelector<HTMLButtonElement>('[data-private-tab]')?.focus();
+  const focusActiveTab = () => document.querySelector<HTMLButtonElement>('.side-panel__tabs [aria-selected="true"]')?.focus();
   return (
     <section
       ref={card}
@@ -114,7 +114,7 @@ function TimedNotice({
           type="button"
           aria-label="Collapse reminder"
           onClick={() => {
-            focusHistory();
+            focusActiveTab();
             store.collapse(notice.id);
           }}
         >
@@ -133,7 +133,7 @@ function TimedNotice({
           onClick={() => {
             store.markRead([notice.id]);
             onHistory();
-            focusHistory();
+            document.querySelector<HTMLButtonElement>('[data-private-tab]')?.focus();
           }}
         >
           View evidence
@@ -141,7 +141,7 @@ function TimedNotice({
         <button
           type="button"
           onClick={() => {
-            focusHistory();
+            focusActiveTab();
             store.collapse(notice.id);
           }}
         >

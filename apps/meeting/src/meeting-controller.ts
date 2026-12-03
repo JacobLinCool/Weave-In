@@ -47,6 +47,7 @@ export interface MeetingControllerEvents {
   onRemoteStream(peerId: string, stream: MediaStream): void;
   onRemoteStreamEnded(peerId: string, streamId: string): void;
   onPeerChannelOpen(peerId: string): void;
+  onPeerChannelClosed?(peerId: string): void;
   onPeerMessage(peerId: string, message: PeerMessage): void;
   /** A peer opened an additional data channel (for example a file transfer); the label says what it carries. */
   onPeerChannel(peerId: string, channel: RTCDataChannel): void;
@@ -374,17 +375,25 @@ export class MeetingController {
 
   #attachChannel(peerId: string, state: PeerConnectionState, channel: RTCDataChannel): void {
     state.channel = channel;
+    const isCurrentChannel = (): boolean => !this.#closing &&
+      this.#connections.get(peerId) === state && state.channel === channel;
     let announced = false;
     const announce = (): void => {
-      if (announced || state.channel !== channel) return;
+      if (announced || !isCurrentChannel()) return;
       announced = true;
       this.#events.onPeerChannelOpen(peerId);
     };
     channel.addEventListener('open', announce);
+    channel.addEventListener('close', () => {
+      if (!isCurrentChannel()) return;
+      state.channel = null;
+      this.#events.onPeerChannelClosed?.(peerId);
+    });
     // A channel handed over by the `datachannel` event can already be open, and then no `open` event follows.
     if (channel.readyState === 'open') queueMicrotask(announce);
     channel.addEventListener('message', (event) => {
-      if (typeof event.data !== 'string' || event.data.length > MAX_PEER_MESSAGE_BYTES) return;
+      if (!isCurrentChannel() || channel.readyState !== 'open' ||
+          typeof event.data !== 'string' || event.data.length > MAX_PEER_MESSAGE_BYTES) return;
       let raw: unknown;
       try {
         raw = JSON.parse(event.data);

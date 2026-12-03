@@ -85,7 +85,8 @@
 .agent-panel--personal > .agent-form { overflow-y: auto; }
 .agent-panel ::selection { background: var(--accent); color: var(--accent-ink); }
 @media (max-width: 980px) {
-  .side-panel:has(.agent-panel--personal) { order: -1; height: 75dvh; max-height: 75dvh; }
+  /* Give Muse room for the composer and settings while keeping the meeting above the tabs. */
+  .side-panel:has(.agent-panel--personal) { height: 75dvh; max-height: 75dvh; }
   .agent-panel { padding: 16px; }
   .agent-empty { padding-block: 20px; }
   .agent-empty h3 { font-size: 21px; }

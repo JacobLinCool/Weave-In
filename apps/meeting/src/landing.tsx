@@ -249,42 +249,60 @@ function RoomPanel(props: LandingProps): ReactNode {
           onToggleCamera={props.onToggleCamera}
         />
       </div>
-      <label className="field-label">Display name
-        <input
-          value={props.displayName}
-          maxLength={40}
-          autoComplete="name"
-          placeholder="How others will see you"
-          autoFocus={Boolean(props.invitedRoom)}
-          onChange={(event) => props.onDisplayNameChange(event.target.value)}
-        />
-      </label>
-      {props.invitedRoom ? (
-        <>
-          <p className="invite-note" data-testid="invite-note">You were invited to room <strong>{props.invitedRoom}</strong>.</p>
-          <div className="join-row">
-            <input className="code-input" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
-            <button className="primary-button primary-button--join" type="button" disabled={props.connecting} onClick={props.onJoin}>
-              {props.connecting ? <LoaderCircle className="spinner" size={18} /> : null} Join <ArrowRight size={17} />
+      <form
+        aria-busy={props.connecting}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing ||
+              !(event.target instanceof HTMLInputElement) || event.target.name !== 'roomCode') return;
+          event.preventDefault();
+          if (!props.connecting) props.onJoin();
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (props.connecting) return;
+          const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+          if (submitter?.value === 'create') props.onCreate();
+          else props.onJoin();
+        }}
+      >
+        <label className="field-label">Display name
+          <input
+            value={props.displayName}
+            maxLength={40}
+            autoComplete="name"
+            placeholder="How others will see you"
+            autoFocus={Boolean(props.invitedRoom)}
+            onChange={(event) => props.onDisplayNameChange(event.target.value)}
+          />
+        </label>
+        {props.invitedRoom ? (
+          <>
+            <p className="invite-note" data-testid="invite-note">You were invited to room <strong>{props.invitedRoom}</strong>.</p>
+            <div className="join-row">
+              <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
+              <button className="primary-button primary-button--join" type="submit" aria-disabled={props.connecting}>
+                {props.connecting ? <LoaderCircle className="spinner" size={18} /> : null} Join <ArrowRight size={17} />
+              </button>
+            </div>
+            <div className="or-divider"><span>or start your own</span></div>
+            <button className="secondary-button secondary-button--wide" type="submit" value="create" aria-disabled={props.connecting}>
+              <Sparkles size={17} /> Create a room
             </button>
-          </div>
-          <div className="or-divider"><span>or start your own</span></div>
-          <button className="secondary-button secondary-button--wide" type="button" disabled={props.connecting} onClick={props.onCreate}>
-            <Sparkles size={17} /> Create a room
-          </button>
-        </>
-      ) : (
-        <>
-          <button className="primary-button primary-button--large" type="button" disabled={props.connecting} onClick={props.onCreate}>
-            {props.connecting ? <LoaderCircle className="spinner" size={18} /> : <Sparkles size={18} />} Create a room
-          </button>
-          <div className="or-divider"><span>or join with a code</span></div>
-          <div className="join-row">
-            <input className="code-input" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
-            <button className="secondary-button" type="button" disabled={props.connecting} onClick={props.onJoin}>Join <ArrowRight size={17} /></button>
-          </div>
-        </>
-      )}
+          </>
+        ) : (
+          <>
+            <button className="primary-button primary-button--large" type="submit" value="create" aria-disabled={props.connecting}>
+              {props.connecting ? <LoaderCircle className="spinner" size={18} /> : <Sparkles size={18} />} Create a room
+            </button>
+            <div className="or-divider"><span>or join with a code</span></div>
+            <div className="join-row">
+              <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
+              <button className="secondary-button" type="submit" aria-disabled={props.connecting}>Join <ArrowRight size={17} /></button>
+            </div>
+          </>
+        )}
+      </form>
+      <div className="visually-hidden" role="status">{props.connecting ? 'Connecting to the room…' : ''}</div>
       {props.error && <ErrorNotice message={props.error} />}
     </aside>
   );

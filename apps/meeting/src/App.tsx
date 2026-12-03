@@ -23,11 +23,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { threadColor, threadStyle } from './brand';
 import {
   ErrorNotice,
+  CaptionAnnouncer,
   MeetingControls,
   RoomHeader,
   SettingsDialog,
   SidePanel,
   VideoTile,
+  type CaptionAnnouncements,
   type CaptionState,
   type ChatMessage,
   type LiveInterim,
@@ -81,6 +83,10 @@ const SELF = 'self';
 const DISPLAY_NAME_STORAGE_KEY = 'weave-in:display-name';
 const ROOM_QUERY_PARAM = 'room';
 const IDLE_TRANSCRIPTION: TranscriptionView = { status: 'idle', error: null };
+const MICROPHONE_UNAVAILABLE: TranscriptionView = {
+  status: 'error',
+  error: { code: 'NO_MICROPHONE', message: 'No microphone is available for captions. Rejoin to reconnect your microphone.' },
+};
 
 export function App(): ReactNode {
   const personalChatRef = useRef<AgentLine[]>([]);
@@ -115,12 +121,17 @@ export function App(): ReactNode {
   const [joinedAt, setJoinedAt] = useState<string | null>(null);
   const [roomStartedAt, setRoomStartedAt] = useState<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const roomInterrupted = useRef(false);
+  const [roomRestored, setRoomRestored] = useState(false);
+  const [captionPaused, setCaptionPaused] = useState(false);
   const [recoveryWarning, setRecoveryWarning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const transcriptionRef = useRef<Transcription | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const transcriptionStopRef = useRef<Promise<void> | null>(null);
+  const captionRequestRef = useRef<AbortController | null>(null);
+  const captionAnnouncerRef = useRef<CaptionAnnouncements>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const controllerRef = useRef<MeetingController | null>(null);
@@ -218,6 +229,18 @@ export function App(): ReactNode {
     });
   };
 
+  const clearInterimCaption = (speaker: string): void => {
+    setInterims((current) => omitKey(current, speaker));
+    setCaptions((current) => current[speaker]?.final === false ? omitKey(current, speaker) : current);
+  };
+
+  const clearRemoteInterimCaptions = (): void => {
+    setInterims(current => current[SELF] ? { [SELF]: current[SELF] } : {});
+    setCaptions(current => Object.fromEntries(Object.entries(current).filter(
+      ([speaker, caption]) => speaker === SELF || caption.final,
+    )));
+  };
+
   const currentMediaState = (): PeerMediaState => ({
     cameraStreamId: localStreamRef.current?.id ?? null,
     screenStreamId: screenStreamRef.current?.id ?? null,
@@ -231,10 +254,12 @@ export function App(): ReactNode {
 
   const handleTranscriptionState = useCallback((state: TranscriptState, drainedPublic = false): void => {
     if (agentVoiceRef.current && !drainedPublic) return;
-    if (!drainedPublic) setTranscription({
-      status: state.status,
-      error: state.error ? { code: state.error.code, message: state.error.message } : null,
-    });
+    if (!drainedPublic) {
+      // Both providers retain the connection count when signaling an automatic reconnect.
+      const status = state.status === 'starting' && state.connectionCount > 0 ? 'reconnecting' : state.status;
+      setTranscription(current => current.status === status && current.error?.code === state.error?.code &&
+        current.error?.message === state.error?.message ? current : { status, error: state.error });
+    }
     if (state.sessionId !== sessionIdRef.current) {
       sessionIdRef.current = state.sessionId;
       cursorRef.current = 0;
@@ -258,6 +283,7 @@ export function App(): ReactNode {
         controllerRef.current?.broadcast({ type: 'transcript', id: line.id, text: line.text, at: line.at, final: true });
         logRef.current.append({ kind: 'transcript', at: line.at, speaker: logParticipant(SELF), text: line.text });
         if (!drainedPublic) agentRef.current?.humanSpeech(line.text, line.at);
+        if (phaseRef.current === 'room') captionAnnouncerRef.current?.enqueue(line.name, line.text);
       }
       const latest = lines[lines.length - 1];
       if (latest) setCaptions((current) => ({ ...current, [SELF]: { text: clipCaption(latest.text), final: true, at: Date.now() } }));
@@ -270,6 +296,7 @@ export function App(): ReactNode {
         ? { ...current, [SELF]: { name: nameRef.current, color: colorFor(SELF), text: interim } }
         : omitKey(current, SELF));
       if (interim) setCaptions((current) => ({ ...current, [SELF]: { text: interim, final: false, at: Date.now() } }));
+      else clearInterimCaption(SELF);
       controllerRef.current?.broadcast({
         type: 'transcript',
         id: `${sessionKey}-interim`,
@@ -355,11 +382,14 @@ export function App(): ReactNode {
           ]);
           setInterims((current) => omitKey(current, peerId));
           setCaption(peerId, { text, final: true, at: Date.now() });
+          captionAnnouncerRef.current?.enqueue(name, message.text);
           if (message.text) logRef.current.append({ kind: 'transcript', at: message.at, speaker: { peerId, name }, text: message.text });
           return;
         }
-        setInterims((current) => text ? { ...current, [peerId]: { name, color, text } } : omitKey(current, peerId));
-        if (text) setCaption(peerId, { text, final: false, at: Date.now() });
+        if (text) {
+          setInterims((current) => ({ ...current, [peerId]: { name, color, text } }));
+          setCaption(peerId, { text, final: false, at: Date.now() });
+        } else clearInterimCaption(peerId);
         return;
       }
     }
@@ -383,6 +413,15 @@ export function App(): ReactNode {
   };
 
   const stopTranscription = (): Promise<void> => {
+    captionRequestRef.current?.abort();
+    captionRequestRef.current = null;
+    if (interimRef.current) {
+      interimRef.current = '';
+      controllerRef.current?.broadcast({
+        type: 'transcript', id: 'clear-interim', text: '', at: new Date().toISOString(), final: false,
+      });
+    }
+    clearInterimCaption(SELF);
     const transcription = transcriptionRef.current;
     if (!transcription) return transcriptionStopRef.current ?? Promise.resolve();
     const unsubscribe = unsubscribeRef.current;
@@ -396,6 +435,7 @@ export function App(): ReactNode {
 
   useEffect(() => {
     return () => {
+      captionRequestRef.current?.abort();
       const transcription = transcriptionRef.current;
       const controller = controllerRef.current;
       agentRef.current?.close();
@@ -449,25 +489,34 @@ export function App(): ReactNode {
   }, []);
 
   const startTranscription = async (stream: MediaStream): Promise<void> => {
+    const generation = restartGenerationRef.current;
     await transcriptionStopRef.current;
-    if (!settingsRef.current.captionsEnabled || agentVoiceRef.current) return;
+    if (phaseRef.current !== 'room' || generation !== restartGenerationRef.current || localStreamRef.current !== stream ||
+        !settingsRef.current.captionsEnabled || agentVoiceRef.current ||
+        transcriptionRef.current || captionRequestRef.current) return;
     const microphone = stream.getAudioTracks()[0];
-    if (!microphone) {
-      setTranscription({ status: 'error', error: { code: 'NO_MICROPHONE', message: 'No microphone track is available for captions.' } });
+    if (!microphone || microphone.readyState === 'ended') {
+      setTranscription(MICROPHONE_UNAVAILABLE);
       return;
     }
+    setTranscription({ status: 'starting', error: null });
+    const request = new AbortController();
+    captionRequestRef.current = request;
     // The first token also tells the page which provider the Worker is configured for.
     let issued: IssuedToken;
     try {
-      issued = await requestTranscriptionToken();
+      issued = await requestTranscriptionToken(request.signal);
     } catch (cause) {
-      setTranscription({
+      if (!request.signal.aborted) setTranscription({
         status: 'error',
         error: { code: 'TOKEN_UNAVAILABLE', message: cause instanceof Error ? cause.message : 'Captions are unavailable.' },
       });
       return;
+    } finally {
+      if (captionRequestRef.current === request) captionRequestRef.current = null;
     }
-    if (localStreamRef.current !== stream || agentVoiceRef.current || !settingsRef.current.captionsEnabled) return;
+    if (request.signal.aborted || localStreamRef.current !== stream ||
+        agentVoiceRef.current || !settingsRef.current.captionsEnabled) return;
     let pending: Credential | null = { type: 'ephemeral-token', value: issued.token };
     const transcription = createTranscription({
       credential: async () => {
@@ -483,7 +532,9 @@ export function App(): ReactNode {
     cursorRef.current = 0;
     interimRef.current = '';
     transcription.addAudioSource(microphone, { id: 'microphone' });
-    unsubscribeRef.current = transcription.subscribe(handleTranscriptionState);
+    unsubscribeRef.current = transcription.subscribe(state => {
+      if (transcriptionRef.current === transcription) handleTranscriptionState(state);
+    });
     const result = await transcription.start(transcriptionOverrides(settingsRef.current));
     if (!result.ok) console.warn(`[Weave In] Captions unavailable: ${result.code} ${result.message}`);
   };
@@ -493,21 +544,10 @@ export function App(): ReactNode {
     const stream = localStreamRef.current;
     if (phaseRef.current !== 'room' || !stream) return;
     const generation = ++restartGenerationRef.current;
-    const next = settingsRef.current;
-    if (!next.captionsEnabled) {
-      await stopTranscription();
-      if (generation === restartGenerationRef.current) setTranscription(IDLE_TRANSCRIPTION);
-      return;
-    }
-    const transcription = transcriptionRef.current;
-    if (!transcription) {
-      await startTranscription(stream);
-      return;
-    }
-    await transcription.stop();
-    if (generation !== restartGenerationRef.current || transcriptionRef.current !== transcription) return;
-    const result = await transcription.start(transcriptionOverrides(next));
-    if (!result.ok) console.warn(`[Weave In] Captions could not restart: ${result.code} ${result.message}`);
+    const enabled = settingsRef.current.captionsEnabled;
+    setTranscription(enabled ? { status: 'starting', error: null } : IDLE_TRANSCRIPTION);
+    await stopTranscription();
+    if (enabled && generation === restartGenerationRef.current) await startTranscription(stream);
   };
 
   const updateSettings = (patch: Partial<MeetingSettings>): void => {
@@ -530,7 +570,20 @@ export function App(): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const microphone = localStream?.getAudioTracks()[0];
+    if (!microphone || phase !== 'room') return;
+    const ended = (): void => {
+      void stopTranscription();
+      if (settingsRef.current.captionsEnabled) setTranscription(MICROPHONE_UNAVAILABLE);
+    };
+    microphone.addEventListener('ended', ended, { once: true });
+    return () => microphone.removeEventListener('ended', ended);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localStream, phase]);
+
   const enterRoom = useCallback(async (action: 'create' | 'join'): Promise<void> => {
+    if (phaseRef.current !== 'lobby') return;
     const name = normalizeDisplayName(displayName);
     if (!name) {
       setError('Enter a display name between 1 and 40 characters.');
@@ -543,6 +596,7 @@ export function App(): ReactNode {
     }
     setError(null);
     whiteboard.reset();
+    phaseRef.current = 'connecting';
     setPhase('connecting');
     nameRef.current = name;
     storeDisplayName(name);
@@ -564,6 +618,11 @@ export function App(): ReactNode {
         onAgentState: (state, serverNow) => { agentStateRef.current = { state, now: serverNow }; agentRef.current?.update(state, serverNow); },
         onConnected: (self, initialPeers, startedAt) => {
           agentRef.current?.connectionRestored();
+          if (roomInterrupted.current) {
+            setRoomRestored(true);
+            clearRemoteInterimCaptions();
+          }
+          roomInterrupted.current = false;
           setReconnecting(false);
           setError(null);
           setRoomStartedAt(startedAt);
@@ -631,12 +690,19 @@ export function App(): ReactNode {
           fileShareRef.current?.announceTo(peerId);
           replayHistoryTo(peerId);
         },
+        onPeerChannelClosed: clearInterimCaption,
         onPeerChannel: (peerId, channel) => {
           if (!fileShareRef.current?.handleChannel(peerId, channel)) channel.close();
         },
         onPeerMessage: handlePeerMessage,
         onReconnecting: () => {
-          agentRef.current?.connectionLost(); autoReminders.stop(); setReconnecting(true); },
+          if (!roomInterrupted.current) clearRemoteInterimCaptions();
+          agentRef.current?.connectionLost();
+          autoReminders.stop();
+          roomInterrupted.current = true;
+          setRoomRestored(false);
+          setReconnecting(true);
+        },
         onError: (_code, message) => setError(message),
         onIceRecovered: (_code, message) => setError((current) => current === message ? null : current),
       });
@@ -664,6 +730,7 @@ export function App(): ReactNode {
       setRoomCode(code);
       setRoomInput(code);
       syncRoomUrl(code);
+      phaseRef.current = 'room';
       setPhase('room');
       void startTranscription(stream);
     } catch (cause) {
@@ -671,7 +738,10 @@ export function App(): ReactNode {
       controllerRef.current = null;
       fileShareRef.current?.close();
       fileShareRef.current = null;
-      setError(cause instanceof Error ? cause.message : 'Unable to enter the room.');
+      setError(cause instanceof Error && cause.name === 'NotAllowedError'
+        ? 'Allow microphone access in your browser, then try joining again.'
+        : cause instanceof Error ? cause.message : 'Unable to enter the room.');
+      phaseRef.current = 'lobby';
       setPhase('lobby');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -681,6 +751,9 @@ export function App(): ReactNode {
     if (phase === 'leaving') return;
     checkpointRef.current();
     phaseRef.current = 'leaving';
+    roomInterrupted.current = false;
+    setRoomRestored(false);
+    setCaptionPaused(false);
     setReconnecting(false);
     setPhase('leaving');
     setError(null);
@@ -835,7 +908,7 @@ export function App(): ReactNode {
         { ...you, you: true, isHost: selfRef.current?.isHost ?? false, micOn: micRef.current, cameraOn: cameraRef.current, sharingScreen: Boolean(screenStreamRef.current) },
         ...remote,
       ],
-      captions: transcriptionRef2.current.status,
+      captions: transcriptionRef2.current.status === 'reconnecting' ? 'starting' : transcriptionRef2.current.status,
       presentation: currentPresentation()?.presenter ?? null,
       live: Object.entries(interimsRef.current)
         .filter(([, interim]) => interim.text)
@@ -942,6 +1015,7 @@ export function App(): ReactNode {
         const clone = source.clone(); clone.enabled = true;
         agentVoiceOwnerRef.current = owner; agentVoiceTrackRef.current = clone;
         agentVoiceRef.current = true; agentVoiceAudienceRef.current = audience; source.enabled = audience === 'public'; setMicEnabled(audience === 'public'); broadcastMediaState();
+        setCaptionPaused(true);
         await stopTranscription();
         if (agentVoiceOwnerRef.current !== owner) { clone.stop(); return clone; }
         setInterims((current) => omitKey(current, SELF)); setCaption(SELF, null);
@@ -953,6 +1027,8 @@ export function App(): ReactNode {
         agentVoiceOwnerRef.current = '';
         agentVoiceTrackRef.current?.stop(); agentVoiceTrackRef.current = null;
         agentVoiceRef.current = false;
+        setCaptionPaused(false);
+        if (settingsRef.current.captionsEnabled) setTranscription({ status: 'starting', error: null });
         for (const track of localStreamRef.current?.getAudioTracks() ?? []) track.enabled = micRef.current;
         setMicEnabled(micRef.current); broadcastMediaState();
         if (phaseRef.current === 'room' && localStreamRef.current) void startTranscription(localStreamRef.current);
@@ -1068,6 +1144,9 @@ export function App(): ReactNode {
         micEnabled={micEnabled}
         cameraEnabled={cameraEnabled}
         captions={captions}
+        captionAnnouncerRef={captionAnnouncerRef}
+        captionsEnabled={settings.captionsEnabled}
+        captionPaused={captionPaused}
         transcription={transcription}
         messages={messages}
         files={files}
@@ -1078,7 +1157,9 @@ export function App(): ReactNode {
         autoReminders={autoReminders}
         privateNotices={privateNotices}
         panelTab={panelTab}
-        error={reconnecting ? 'Connection interrupted. Reconnecting automatically — your history is preserved.' : recoveryWarning ? 'History is kept in this page only. Browser storage is unavailable; refreshing may lose it.' : error}
+        reconnecting={reconnecting}
+        roomRestored={roomRestored}
+        error={recoveryWarning ? 'History is kept in this page only. Browser storage is unavailable; refreshing may lose it.' : error}
         leaving={phase === 'leaving'}
         onToggleMic={toggleMic}
         onToggleCamera={toggleCamera}
@@ -1088,6 +1169,11 @@ export function App(): ReactNode {
         onDownloadFile={downloadFile}
         onPanelTab={setPanelTab}
         onOpenSettings={openSettings}
+        onToggleCaptions={() => {
+          updateSettings({ captionsEnabled: !settingsRef.current.captionsEnabled });
+          void applyTranscriptionSettings();
+        }}
+        onRetryCaptions={() => void applyTranscriptionSettings()}
         onCopy={() => void navigator.clipboard.writeText(roomLink(roomCode))}
         onLeave={() => void leaveMeeting()}
       />
@@ -1141,6 +1227,9 @@ function MeetingSurface(props: {
   micEnabled: boolean;
   cameraEnabled: boolean;
   captions: Record<string, CaptionState>;
+  captionAnnouncerRef: React.RefObject<CaptionAnnouncements | null>;
+  captionsEnabled: boolean;
+  captionPaused: boolean;
   transcription: TranscriptionView;
   messages: ChatMessage[];
   files: Record<string, SharedFile>;
@@ -1150,6 +1239,8 @@ function MeetingSurface(props: {
   roomStartedAt: number | null;
   panelTab: SidePanelTab;
   error: string | null;
+  reconnecting: boolean;
+  roomRestored: boolean;
   leaving: boolean;
   onToggleMic(): void;
   onToggleCamera(): void;
@@ -1159,6 +1250,8 @@ function MeetingSurface(props: {
   onDownloadFile(id: string): void;
   onPanelTab(tab: SidePanelTab): void;
   onOpenSettings(): void;
+  onToggleCaptions(): void;
+  onRetryCaptions(): void;
   onCopy(): void;
   onLeave(): void;
 }): ReactNode {
@@ -1195,11 +1288,18 @@ function MeetingSurface(props: {
   ];
   return (
     <main className="meeting-shell">
+      <CaptionAnnouncer ref={props.captionAnnouncerRef} />
       <RoomHeader
         roomCode={props.roomCode}
         startedAt={props.roomStartedAt}
         people={participants.length + 1}
         transcription={props.transcription}
+        captionsEnabled={props.captionsEnabled}
+        captionPaused={props.captionPaused}
+        reconnecting={props.reconnecting}
+        roomRestored={props.roomRestored}
+        onToggleCaptions={props.onToggleCaptions}
+        onRetryCaptions={props.onRetryCaptions}
         onOpenSettings={props.onOpenSettings}
         onCopy={props.onCopy}
         onLeave={props.onLeave}
@@ -1218,9 +1318,7 @@ function MeetingSurface(props: {
           ) : (
             <div className="video-grid" data-count={Math.min(tiles.length, 8)}>{tiles}</div>
           )}
-          {(props.error || props.transcription.error) && (
-            <ErrorNotice message={props.error ?? props.transcription.error?.message ?? 'Something went wrong.'} />
-          )}
+          {props.error && !props.reconnecting && <ErrorNotice message={props.error} />}
           <div className="meeting-footer">
             <MeetingControls
               whiteboardOpen={props.whiteboardOpen}
