@@ -41,6 +41,7 @@ const VISIBLE_PICKS = 7;
 const INITIAL_PICKS = 4;
 
 interface LandingProps {
+  prerendered?: boolean;
   displayName: string;
   roomCode: string;
   invitedRoom: string;
@@ -267,6 +268,7 @@ function RoomPanel(props: LandingProps): ReactNode {
       >
         <label className="field-label">Display name
           <input
+            disabled={props.prerendered}
             value={props.displayName}
             maxLength={40}
             autoComplete="name"
@@ -279,25 +281,25 @@ function RoomPanel(props: LandingProps): ReactNode {
           <>
             <p className="invite-note" data-testid="invite-note">You were invited to room <strong>{props.invitedRoom}</strong>.</p>
             <div className="join-row">
-              <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
-              <button className="primary-button primary-button--join" type="submit" aria-disabled={props.connecting}>
+              <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" disabled={props.prerendered} onChange={(event) => props.onRoomCodeChange(event.target.value)} />
+              <button className="primary-button primary-button--join" type="submit" disabled={props.prerendered} aria-disabled={props.connecting}>
                 {props.connecting ? <LoaderCircle className="spinner" size={18} /> : null} Join <ArrowRight size={17} />
               </button>
             </div>
             <div className="or-divider"><span>or start your own</span></div>
-            <button className="secondary-button secondary-button--wide" type="submit" value="create" aria-disabled={props.connecting}>
+            <button className="secondary-button secondary-button--wide" type="submit" value="create" disabled={props.prerendered} aria-disabled={props.connecting}>
               <Sparkles size={17} /> Create a room
             </button>
           </>
         ) : (
           <>
-            <button className="primary-button primary-button--large" type="submit" value="create" aria-disabled={props.connecting}>
+            <button className="primary-button primary-button--large" type="submit" value="create" disabled={props.prerendered} aria-disabled={props.connecting}>
               {props.connecting ? <LoaderCircle className="spinner" size={18} /> : <Sparkles size={18} />} Create a room
             </button>
             <div className="or-divider"><span>or join with a code</span></div>
             <div className="join-row">
-              <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
-              <button className="secondary-button" type="submit" aria-disabled={props.connecting}>Join <ArrowRight size={17} /></button>
+              <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" disabled={props.prerendered} onChange={(event) => props.onRoomCodeChange(event.target.value)} />
+              <button className="secondary-button" type="submit" disabled={props.prerendered} aria-disabled={props.connecting}>Join <ArrowRight size={17} /></button>
             </div>
           </>
         )}

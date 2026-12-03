@@ -10,6 +10,7 @@ export function renderPublicPages(): { landing: string; about: string } {
   return {
     landing: renderToStaticMarkup(
       <LandingSurface
+        prerendered
         displayName=""
         roomCode=""
         invitedRoom=""

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [origin, output, mode] = process.argv.slice(2);
+const [origin, output, mode, landingOption] = process.argv.slice(2);
 const viewportTrace = mode?.startsWith('viewport-trace-');
 const viewportTabs = viewportTrace || mode?.startsWith('viewport-tabs-');
 const expectViewportFixes = viewportTabs && mode.endsWith('-after');
@@ -11,10 +11,17 @@ const setupRetry = viewportTabs || mode?.startsWith('setup-retry-');
 const expectSetupRetryFixes = viewportTabs || mode === 'setup-retry-after';
 const followup = setupRetry || mode?.startsWith('followup-');
 const expectFollowupFixes = expectSetupRetryFixes || mode === 'setup-retry-before' || mode === 'followup-after';
-if (!origin || !output || !/^(?:(?:followup|setup-retry|viewport-tabs|viewport-trace)-)?(?:before|after)$/.test(mode ?? '') || !process.env.PLAYWRIGHT_MODULE) {
-  throw new Error('Usage: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node verify-captions-browser.mjs http://127.0.0.1:8789 /evidence [followup-|setup-retry-|viewport-tabs-|viewport-trace-]before|after');
+if (!origin || !output || !/^(?:(?:followup|setup-retry|viewport-tabs|viewport-trace)-)?(?:before|after)$/.test(mode ?? '') || !process.env.PLAYWRIGHT_MODULE || (landingOption && landingOption !== '--prerendered-landing')) {
+  throw new Error('Usage: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node verify-captions-browser.mjs http://127.0.0.1:8789 /evidence [followup-|setup-retry-|viewport-tabs-|viewport-trace-]before|after [--prerendered-landing]');
 }
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+let prerenderedLanding;
+if (landingOption === '--prerendered-landing') {
+  const { runnerImport } = await import('vite');
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const { module } = await runnerImport('/src/prerender.tsx', { root, configFile: false, logLevel: 'warn' });
+  prerenderedLanding = module.renderPublicPages().landing;
+}
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({
@@ -423,6 +430,40 @@ const journeyPerformance = (peer) => peer.evaluate(() => {
   return { sumNonInputLayoutShifts: Number(shifts.reduce((sum, value) => sum + value, 0).toFixed(4)), longTasksMs: tasks, marks, shiftEntries };
 });
 
+async function openInvitation(page, url) {
+  if (!prerenderedLanding) {
+    await page.goto(url);
+    return;
+  }
+
+  // Use the build-time markup in Vite's development shell without a production build.
+  const entry = Promise.withResolvers();
+  await page.addInitScript(markup => {
+    const observer = new MutationObserver(() => {
+      const root = document.getElementById('root');
+      if (!root) return;
+      root.innerHTML = markup;
+      observer.disconnect();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  }, prerenderedLanding);
+  await page.route('**/src/main.tsx', async route => {
+    await entry.promise;
+    await route.fallback();
+  }, { times: 1 });
+  try {
+    await page.goto(url, { waitUntil: 'commit' });
+    await page.getByRole('heading', { name: 'Start a room' }).waitFor();
+    const controls = page.locator('#start form :is(input, button)');
+    assert.ok(await controls.count() > 0, 'Expected the prerendered room form');
+    assert.equal(await controls.and(page.locator(':enabled')).count(), 0,
+      'The prerendered room form must reject input and submission before React loads');
+    assert.equal(page.url(), url);
+  } finally {
+    entry.resolve();
+  }
+}
+
 async function journey(width, height) {
   const guest = await participant({ width, height }, width < 600);
   const host = await participant({ width: 1440, height: 900 });
@@ -434,20 +475,29 @@ async function journey(width, height) {
     await host.page.getByRole('textbox', { name: 'Display name' }).fill('Mika Test');
     await host.page.getByRole('button', { name: 'Create a room', exact: true }).click();
     await status(host.page).waitFor();
-    await page.goto(host.page.url());
+    await openInvitation(page, host.page.url());
+    await page.getByTestId('invite-note').waitFor();
+    assert.equal(await page.getByRole('textbox', { name: 'Room code' }).inputValue(),
+      new URL(host.page.url()).searchParams.get('room'));
     const field = page.getByRole('textbox', { name: 'Display name' });
-    await field.waitFor();
     row.inviteFocus = await focused(page);
-    await page.keyboard.type('Jun Test');
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
+    await field.fill('Jun Test');
+    const join = page.getByRole('button', { name: 'Join', exact: true });
+    await tabTo(page, join);
     const joined = performance.now();
     await page.keyboard.press('Enter');
-    await status(page).waitFor();
+    await status(page).waitFor().catch(async cause => {
+      const errors = await page.locator('[role="alert"]').allTextContents();
+      throw new Error(`Guest did not enter the room at ${page.url()}: ${[...errors, ...guest.errors].join(' ')}`, { cause });
+    });
     row.joinMs = Math.round(performance.now() - joined);
     row.joinFocus = await focused(page);
     row.disabled = await status(page).innerText();
     row.tokenRequestsWhileDisabled = guest.requestCount();
+    await page.getByText('Messages and files are shared with everyone in the room.', { exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'Transcript', exact: true }).click();
+    await page.getByText('Each participant transcribes their own microphone and streams the text here.', { exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'Room', exact: true }).click();
     if (setupRetry) {
       await page.waitForFunction(() => document.querySelector('.video-grid')?.dataset.count === '2');
       await captureViewport(page, row, 'disabled');
