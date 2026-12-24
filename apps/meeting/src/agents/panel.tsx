@@ -49,7 +49,7 @@ export function AgentPanel({ runtime, isHost, mode = 'personal' }: { runtime: Ag
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (panel.current) panel.current.scrollTop = 0; }, [creating, editing]);
   useLayoutEffect(() => {
-    if (conversation.current && followLatest.current) conversation.current.scrollTop = conversation.current.scrollHeight;
+    if (view.lines.length && conversation.current && followLatest.current) conversation.current.scrollTop = conversation.current.scrollHeight;
   }, [view.lines]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
