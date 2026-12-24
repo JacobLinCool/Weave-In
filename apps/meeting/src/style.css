@@ -176,8 +176,8 @@ button:disabled { cursor: wait; opacity: .55; }
   .room-connection:is(.is-reconnecting, .is-restored) + .room-connection__people { display: none; }
   .caption-problem:has(button) > :not(button) { display: none; }
   .room-header__status:has(.caption-problem, .is-reconnecting, .is-restored) .meeting-timer { display: none; }
-  .room-header__status:has(.is-reconnecting, .is-restored) .caption-status { min-width: 44px; padding: 4px 12px; }
-  .room-header__status:has(.is-reconnecting, .is-restored) .caption-status > span { display: none; }
+  .room-header__status:is(:has(.is-reconnecting), :has(.is-restored):has(.caption-problem)) .caption-status { min-width: 44px; padding: 4px 12px; }
+  .room-header__status:is(:has(.is-reconnecting), :has(.is-restored):has(.caption-problem)) .caption-status > span { display: none; }
   .room-notice { font-size: 12px; line-height: 14px; }
 }
 
