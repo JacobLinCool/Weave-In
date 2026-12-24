@@ -117,7 +117,7 @@ button:disabled { cursor: wait; opacity: .55; }
 .caption-problem { flex: 1 1 auto; justify-content: end; color: #ffc1b6; }
 .caption-problem svg { flex: none; }
 .caption-problem > span { min-width: 0; overflow-wrap: anywhere; }
-.caption-problem button { flex: 0 0 auto; max-width: 46%; min-height: 44px; padding: 4px 12px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); overflow-wrap: anywhere; cursor: pointer; }
+.caption-problem button { flex: 0 0 auto; max-width: 160px; min-height: 44px; padding: 4px 12px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); overflow-wrap: anywhere; cursor: pointer; }
 .caption-problem button:hover { border-color: currentColor; }
 .people-count { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 640; white-space: nowrap; }
 .room-header__status { flex: 1; display: flex; align-items: center; gap: 14px; min-width: 0; }
@@ -172,9 +172,9 @@ button:disabled { cursor: wait; opacity: .55; }
 
 /* Phones keep the header to two rows, so it can stay on screen above the panels. */
 @media (max-width: 600px) {
-  .room-connection:not(.is-reconnecting, .is-restored) { display: none; }
+  .room-connection:not(.is-reconnecting, .is-restored),
+  .room-connection:is(.is-reconnecting, .is-restored) + .room-connection__people { display: none; }
   .caption-problem:has(button) > :not(button) { display: none; }
-  .caption-problem button { max-width: none; }
   .room-header__status:has(.caption-problem, .is-reconnecting, .is-restored) .meeting-timer { display: none; }
   .room-header__status:has(.is-reconnecting, .is-restored) .caption-status { min-width: 44px; padding: 4px 12px; }
   .room-header__status:has(.is-reconnecting, .is-restored) .caption-status > span { display: none; }
@@ -591,9 +591,6 @@ button:disabled { cursor: wait; opacity: .55; }
   /* An open reminder needs its actions more than the empty conversation needs its introduction. */
   .personal-chat-panel .private-notice-history { max-height: 62%; }
   .personal-chat-panel:has(.private-reminder-list[open]) .agent-empty { display: none; }
-}
-@media (max-width: 360px) {
-  .caption-problem button { max-width: none; padding-inline: 8px; }
 }
 
 @media (max-width: 640px) and (max-height: 740px) {
