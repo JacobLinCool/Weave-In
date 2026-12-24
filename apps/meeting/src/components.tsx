@@ -24,6 +24,7 @@ import {
   Send,
   Settings,
   Users,
+  Volume2,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -43,6 +44,8 @@ const CAPTION_MANUAL_RETRY_DELAY_MS = 5_000;
 const CAPTION_ANNOUNCEMENT_INTERVAL_MS = 1_000;
 const ROOM_RESTORED_MS = 8_000;
 const COPY_FEEDBACK_MS = 1_600;
+/** One tap resumes every tile whose playback the browser refused. */
+const RESUME_PLAYBACK = 'weave-in:resume-playback';
 
 export interface CaptionState {
   text: string;
@@ -114,6 +117,20 @@ export function VideoTile({
   useEffect(() => {
     if (video.current) video.current.srcObject = stream;
   }, [stream]);
+  // Browsers may hold back sound for someone who is not using their own microphone.
+  const [playbackBlocked, setPlaybackBlocked] = useState(false);
+  useEffect(() => {
+    if (local || !stream) return;
+    const play = (): void => {
+      video.current?.play().then(() => setPlaybackBlocked(false), (cause: unknown) => {
+        // Replacing a stream also rejects play(); only a refusal needs the listener's help.
+        if (cause instanceof DOMException && cause.name === 'NotAllowedError') setPlaybackBlocked(true);
+      });
+    };
+    play();
+    window.addEventListener(RESUME_PLAYBACK, play);
+    return () => window.removeEventListener(RESUME_PLAYBACK, play);
+  }, [local, stream]);
   useVoiceActivity(presentation ? null : stream, tile);
   const initial = name.trim().charAt(0).toUpperCase() || '?';
   const hidden = cameraOff || !stream;
@@ -129,6 +146,9 @@ export function VideoTile({
         <video ref={video} autoPlay playsInline muted={local} hidden={hidden} />
         {hidden && <div className="video-tile__avatar" aria-hidden="true">{initial}</div>}
         {!presentation && <div className="video-tile__shade" />}
+        {playbackBlocked && <button className="video-tile__resume" type="button" onClick={() => window.dispatchEvent(new Event(RESUME_PLAYBACK))}>
+          <Volume2 size={18} aria-hidden="true" /> Turn on sound
+        </button>}
         <CaptionBubble caption={caption} />
         {!presentation && <div className="video-tile__meta">
           <span>{name}{local && name !== 'You' ? ' · You' : ''}</span>

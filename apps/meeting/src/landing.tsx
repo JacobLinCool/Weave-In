@@ -50,6 +50,7 @@ interface LandingProps {
   connecting: boolean;
   error: string | null;
   mediaBlocked?: boolean;
+  codeInvalid?: boolean;
   blockedAction?: 'create' | 'join' | null;
   onContinueWithoutMicrophone?(): void;
   onDisplayNameChange(value: string): void;
@@ -231,7 +232,6 @@ function WhiteboardDemo(): ReactNode {
 }
 
 function RoomPanel(props: LandingProps): ReactNode {
-  const codeIncomplete = Boolean(props.error) && props.roomCode.length > 0 && props.roomCode.length < 6;
   const problem = props.error && <>
     <ErrorNotice message={props.error} />
     {props.blockedAction && <button className="secondary-button secondary-button--wide continue-without" type="button" aria-disabled={props.connecting} onClick={() => { if (!props.connecting) props.onContinueWithoutMicrophone?.(); }}>
@@ -293,7 +293,7 @@ function RoomPanel(props: LandingProps): ReactNode {
           <>
             {!props.error && <p className="invite-note" data-testid="invite-note">{props.displayName.trim() ? 'You’re invited. Join when you’re ready.' : 'You’re invited. Add your name, then join.'}</p>}
             <div className="join-row">
-              <input className="code-input" name="roomCode" aria-invalid={codeIncomplete} aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
+              <input className="code-input" name="roomCode" aria-invalid={props.codeInvalid} aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
               <button className="primary-button primary-button--join" type="submit" aria-disabled={props.connecting}>
                 {props.connecting ? <LoaderCircle className="spinner" size={18} /> : null} Join <ArrowRight size={17} />
               </button>
@@ -311,7 +311,7 @@ function RoomPanel(props: LandingProps): ReactNode {
             </button>
             <div className="or-divider"><span>or join with a code</span></div>
             <div className="join-row">
-              <input className="code-input" name="roomCode" aria-invalid={codeIncomplete} aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
+              <input className="code-input" name="roomCode" aria-invalid={props.codeInvalid} aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
               <button className="secondary-button" type="submit" aria-disabled={props.connecting}>Join <ArrowRight size={17} /></button>
             </div>
           </>

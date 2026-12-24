@@ -85,6 +85,7 @@ interface Presentation {
 const SELF = 'self';
 const DISPLAY_NAME_STORAGE_KEY = 'weave-in:display-name';
 const ROOM_QUERY_PARAM = 'room';
+const CODE_ERROR = 'Enter all six characters of the room code.';
 const LISTEN_ONLY = 'You joined without a microphone or camera. Allow access in your browser, then leave and join again to use them.';
 const COPY_ERROR = 'The link could not be copied. Copy this page’s address to invite others.';
 const IDLE_TRANSCRIPTION: TranscriptionView = { status: 'idle', error: null };
@@ -139,7 +140,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
   const [mediaBlocked, setMediaBlocked] = useState(false);
   /** What the visitor asked for when the microphone failed, so they can continue without one. */
   const [blockedAction, setBlockedAction] = useState<'create' | 'join' | null>(null);
-  const listenOnlyRef = useRef(false);
+  /** While in the room without a microphone: the microphone and camera choices to restore afterwards. */
+  const listenOnlyRef = useRef<{ mic: boolean; camera: boolean } | null>(null);
 
   const transcriptionRef = useRef<Transcription | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -501,6 +503,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
       }
     }
     setMediaBlocked(false);
+    setBlockedAction(null);
     for (const track of stream.getAudioTracks()) track.enabled = micRef.current;
     for (const track of stream.getVideoTracks()) track.enabled = cameraRef.current;
     localStreamRef.current = stream;
@@ -604,7 +607,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
 
   /** Joins with an empty stream: this participant can watch, listen, chat and use the board. */
   const startListenOnly = (): MediaStream => {
-    listenOnlyRef.current = true;
+    releaseLocalMedia();
+    listenOnlyRef.current = { mic: micRef.current, camera: cameraRef.current };
     micRef.current = false; setMicEnabled(false);
     cameraRef.current = false; setCameraEnabled(false);
     const stream = new MediaStream();
@@ -613,11 +617,12 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     return stream;
   };
   const endListenOnly = (): void => {
-    if (!listenOnlyRef.current) return;
-    listenOnlyRef.current = false;
+    const previous = listenOnlyRef.current;
+    if (!previous) return;
+    listenOnlyRef.current = null;
     releaseLocalMedia();
-    micRef.current = true; setMicEnabled(true);
-    cameraRef.current = true; setCameraEnabled(true);
+    micRef.current = previous.mic; setMicEnabled(previous.mic);
+    cameraRef.current = previous.camera; setCameraEnabled(previous.camera);
   };
 
   const enterRoom = useCallback(async (action: 'create' | 'join', withoutMicrophone = false): Promise<void> => {
@@ -629,7 +634,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     }
     const code = action === 'create' ? createRoomCode() : roomInput.trim().toUpperCase();
     if (!ROOM_CODE_PATTERN.test(code)) {
-      setError('Enter all six characters of the room code.');
+      setBlockedAction(null);
+      setError(CODE_ERROR);
       return;
     }
     setError(null);
@@ -1173,7 +1179,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     return (
       <>
       <MeetingSurface
-        groupPanel={agentRuntime ? <AgentPanel runtime={agentRuntime} mode="group" micOn={micEnabled} captionsLive={settings.captionsEnabled && !captionPaused && transcription.status === 'transcribing'} isHost={selfRef.current?.isHost ?? false} /> : null}
+        groupPanel={agentRuntime ? <AgentPanel runtime={agentRuntime} mode="group" voiceApproval={captionPaused || !localStream?.getAudioTracks().length ? 'unavailable' : !micEnabled ? 'muted' :
+          settings.captionsEnabled && transcription.status === 'transcribing' ? 'ready' : 'captions'} isHost={selfRef.current?.isHost ?? false} /> : null}
         noticeActions={{
           onSpeak: async (text) => { if (!agentRuntime) throw new Error('Muse is reconnecting. Please try again.'); await agentRuntime.speakForMe(text); },
           onDiscuss: async (text) => { if (!agentRuntime) throw new Error('Muse is reconnecting. Please try again.'); await agentRuntime.discussReminder(text); setPanelTab('assistant'); },
@@ -1263,6 +1270,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
       }}
       onRoomCodeChange={(value) => setRoomInput(normalizeRoomInput(value))}
       mediaBlocked={mediaBlocked}
+      codeInvalid={error === CODE_ERROR}
       blockedAction={blockedAction}
       onContinueWithoutMicrophone={() => { if (blockedAction) void enterRoom(blockedAction, true); }}
       onPreview={() => void prepareMedia().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : mediaErrorMessage(cause)))}

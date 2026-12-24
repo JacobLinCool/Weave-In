@@ -8,7 +8,14 @@ import { Markdown } from '../markdown';
 import { Dictation } from './dictation';
 import './style.css';
 
-export function AgentPanel({ runtime, isHost, mode = 'personal', captionsLive = true, micOn = true }: { runtime: AgentRuntime; isHost: boolean; captionsLive?: boolean; micOn?: boolean; mode?: 'personal' | 'group' }): ReactNode {
+const VOICE_APPROVAL = {
+  ready: 'Or say “Omni, go ahead” / “Omni，請發言”.',
+  muted: 'You are muted. Unmute to approve by voice.',
+  captions: 'Voice approval needs captions, which are not running right now.',
+  unavailable: 'Voice approval is not available right now. Use the button.',
+};
+
+export function AgentPanel({ runtime, isHost, mode = 'personal', voiceApproval = 'ready' }: { runtime: AgentRuntime; isHost: boolean; voiceApproval?: keyof typeof VOICE_APPROVAL; mode?: 'personal' | 'group' }): ReactNode {
   const view = useSyncExternalStore(runtime.subscribe, runtime.snapshot);
   const dictation = useMemo(() => new Dictation(runtime.ctx), [runtime]);
   const dictated = useSyncExternalStore(dictation.subscribe, dictation.snapshot);
@@ -82,7 +89,7 @@ export function AgentPanel({ runtime, isHost, mode = 'personal', captionsLive = 
           {group.phase === 'raised' && !view.room.approval && <button type="button" className="agent-action" onClick={() => runtime.approveGroup()}><Volume2 size={16} aria-hidden="true" /> Allow Omni to speak</button>}
           <button onClick={() => runtime.command({ type: 'agent-cancel', id: group.id })}><Square size={14} aria-hidden="true" /> Stop</button>
         </div>
-        {group.phase === 'raised' && !view.room.approval && <p className="agent-note">{!micOn ? 'You are muted. Unmute to approve by voice.' : captionsLive ? 'Or say “Omni, go ahead” / “Omni，請發言”.' : 'Voice approval needs captions, which are not running right now.'}</p>}
+        {group.phase === 'raised' && !view.room.approval && <p className="agent-note">{VOICE_APPROVAL[voiceApproval]}</p>}
       </>}
     </section>}
     {!creating && !editing && mode !== 'group' && !view.personal && <section className="agent-personal" aria-label="Muse">
