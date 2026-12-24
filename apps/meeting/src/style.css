@@ -73,6 +73,7 @@ button:disabled { cursor: wait; opacity: .55; }
 .field-label input, .field-label select, .code-input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--field-line); border-radius: 10px; color: var(--ink); background: var(--base); font-size: 16px; font-weight: 520; letter-spacing: 0; text-transform: none; }
 .code-input[aria-invalid='true'] { border-color: var(--coral); }
 .continue-without { margin-top: 10px; }
+.field-label + .join-row { margin-top: 14px; }
 .field-label input::placeholder, .code-input::placeholder { color: var(--dim); }
 .field-label input, .field-label select { font-family: var(--body); }
 .or-divider { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--dim); font-family: var(--notation); font-size: 12px; letter-spacing: .09em; text-transform: uppercase; }
@@ -611,11 +612,12 @@ button:disabled { cursor: wait; opacity: .55; }
 @media (max-width: 980px) {
   /* An open reminder needs its actions more than the empty conversation needs its introduction. */
   .personal-chat-panel .private-notice-history { max-height: none; }
-  .personal-chat-panel .private-notice-history:not(:has(.private-reminder-list[open])) { padding-block: 0; }
+  .personal-chat-panel .private-notice-history { padding-block: 0; }
+  .personal-chat-panel .private-notice-history article { margin-top: 0; }
   .personal-chat-panel:has(.private-reminder-list[open]) .agent-empty { display: none; }
   /* When both do not fit, the panel scrolls as one, so neither the reminder nor Muse's composer is cut off. */
   .personal-chat-panel:has(.private-reminder-list[open]) { overflow-y: auto; }
-  .personal-chat-panel:has(.private-reminder-list[open]) > .agent-panel--personal { flex: 1 0 236px; }
+  .personal-chat-panel:has(.private-reminder-list[open]) > .agent-panel--personal { flex: 1 0 236px; padding-top: 10px; }
 }
 
 @media (max-width: 640px) and (max-height: 740px) {

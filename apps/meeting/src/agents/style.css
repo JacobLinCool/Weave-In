@@ -117,6 +117,8 @@
 .personal-chat-panel:has(.agent-form) > .private-notice-history { display: none; }
 .room-chat-panel > .agent-panel--group:has(.agent-form) { flex: 1; max-height: none; margin: 0; padding: 20px; border: 0; border-radius: 0; background: var(--panel); box-shadow: none; }
 .agent-panel .agent-form > .agent-actions { position: sticky; bottom: 0; padding-block: 12px; border-top: 1px solid var(--line-soft); background: var(--panel); }
+/* The Room form scrolls inside its padded panel; cover that padding too. */
+.agent-panel--group .agent-form > .agent-actions { bottom: -20px; margin-bottom: -20px; padding-bottom: 20px; }
 .agent-panel .agent-form { border: 0; margin: 0; padding: 0; }
 
 .agent-dictation { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; color: var(--muted); font-size: 13px; }
