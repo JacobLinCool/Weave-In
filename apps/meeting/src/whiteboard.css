@@ -8,6 +8,7 @@
 @media (min-width:601px) { .stage-caption + .whiteboard-video-strip { margin-top:0; } }
 .whiteboard-video-strip > * { min-width:110px; max-width:128px; flex:1; }
 .whiteboard .excalidraw .HintViewer { color:#5c665f; }
+.whiteboard-video-strip .video-tile__resume { gap:4px; padding:0 8px; font-size:12px; }
 .whiteboard-video-strip .tile-caption { display:none; }
 .whiteboard-video-strip .video-tile-shell,.whiteboard-video-strip .video-tile { min-height:0; height:100%; }
 

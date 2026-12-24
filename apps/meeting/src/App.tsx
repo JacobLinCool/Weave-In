@@ -1270,7 +1270,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
       }}
       onRoomCodeChange={(value) => setRoomInput(normalizeRoomInput(value))}
       mediaBlocked={mediaBlocked}
-      codeInvalid={error === CODE_ERROR}
+      codeInvalid={error === CODE_ERROR && !ROOM_CODE_PATTERN.test(roomInput)}
       blockedAction={blockedAction}
       onContinueWithoutMicrophone={() => { if (blockedAction) void enterRoom(blockedAction, true); }}
       onPreview={() => void prepareMedia().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : mediaErrorMessage(cause)))}

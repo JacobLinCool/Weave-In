@@ -44,6 +44,7 @@ The meeting works in an ordinary supported browser. External-agent tool access r
 ### Meeting and shared work
 
 - Camera, microphone and screen sharing with live connection renegotiation; Room messages and shared files; per-speaker captions and a merged Transcript view.
+- When microphone access fails, a participant can still join or create a room without one. They watch, listen, chat and use the board, and appear without camera or captions. To use a microphone they leave and join again.
 - Captions default to enabled, automatic language detection and Verbatim style. Participants may select up to four supported BCP-47 languages or choose Smart captions.
 - Files transfer on demand between browsers, up to 300 MiB each. Supported images, PDF, DOCX, Markdown and text have in-app previews with smaller format-specific size limits. Availability depends on a connected browser retaining the bytes.
 - An Excalidraw-based shared whiteboard supports human drawing and structured agent reads and edits. Mermaid `flowchart` / `graph` imports, including subgraphs, become native editable nodes, bound text and arrows. Other Mermaid diagram families and image embedding are unsupported.
