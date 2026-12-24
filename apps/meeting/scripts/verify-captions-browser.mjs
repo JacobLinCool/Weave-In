@@ -107,6 +107,7 @@ async function captureViewport(page, row, state) {
     const tabs = bounds(document.querySelector('.side-panel__tabs'));
     return {
       scrollY, width: innerWidth, height: innerHeight, stage, tabs, controls, noticeShown,
+      retryCoversCaptions: Boolean(retry) && shown(retry) && overlap(bounds(retry), bounds(document.querySelector('.caption-status'))),
       overlaps: notices.some(notice => overlap(notice, stage) || overlap(notice, tabs)) ||
         (notices.length === 2 && overlap(notices[0], notices[1])),
     };
@@ -116,6 +117,7 @@ async function captureViewport(page, row, state) {
   if (viewportTabs ? expectViewportFixes : expectSetupRetryFixes) {
     assert.equal(snapshot.scrollY, 0, state);
     assert.equal(snapshot.overlaps, false, state);
+    assert.equal(snapshot.retryCoversCaptions, false, `${state}: Retry and Captions are separate targets`);
     assert.equal(snapshot.noticeShown, true, `${state}: the relevant notice is visible`);
     if (!state.startsWith('translated-')) {
       assert.equal(snapshot.stage.top, row.viewports.disabled.stage.top, state);

@@ -157,7 +157,7 @@ function isCaptionCurrent(caption: CaptionState | null): boolean {
 }
 
 /** Shared content with its presenter named above it, so nothing covers what is being shown. */
-export function PresentationStage({ name, local, stream }: { name: string; local: boolean; stream: MediaStream }): ReactNode {
+export function PresentationStage({ name, local, stream, caption }: { name: string; local: boolean; stream: MediaStream; caption: ReactNode }): ReactNode {
   const screen = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -181,6 +181,8 @@ export function PresentationStage({ name, local, stream }: { name: string; local
       </button>
     </div>
     <VideoTile name={name} stream={stream} muted={false} cameraOff={false} local={local} presentation />
+    {/* Only this element fills the screen, so it carries its own caption line there. */}
+    {expanded && caption}
   </div>;
 }
 

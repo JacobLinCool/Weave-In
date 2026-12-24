@@ -1328,7 +1328,7 @@ function MeetingSurface(props: {
   ];
   // Not tied to this participant's own caption setting: it also carries everyone else's speech.
   const stageCaption = <StageCaption grid={!props.whiteboardOpen && !presentation}
-    notice={props.captionsEnabled && !props.captionPaused ? props.transcription.error?.message ?? null : null}
+    notice={props.captionsEnabled && !props.captionPaused && !props.reconnecting ? props.transcription.error?.message ?? null : null}
     captions={[
       { id: SELF, name: 'You', seat: 0 },
       ...participants.map((participant) => ({ id: participant.identity.peerId, name: participant.identity.name, seat: participant.seat })),
@@ -1360,7 +1360,7 @@ function MeetingSurface(props: {
             <><div id="meeting-whiteboard"><Whiteboard store={props.whiteboard} onApi={props.onWhiteboardApi} /></div>{stageCaption}<div className="whiteboard-video-strip">{tiles}</div></>
           ) : presentation ? (
             <div className="stage-presentation">
-              <PresentationStage name={presentation.name} stream={presentation.stream} local={presentation.local} />
+              <PresentationStage name={presentation.name} stream={presentation.stream} local={presentation.local} caption={stageCaption} />
               {stageCaption}
               <div className="stage-presentation__strip">{tiles}</div>
             </div>
