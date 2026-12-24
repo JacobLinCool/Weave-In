@@ -51,7 +51,9 @@ const layout = (page) => page.evaluate(() => {
     const notice = document.querySelector(selector)?.getBoundingClientRect();
     if (!notice || notice.width <= 1) return 0;
     return [...document.querySelectorAll('.video-tile, .side-panel__tabs')].reduce((area, item) => {
-      const rect = item.getBoundingClientRect();
+      // The header is sticky: content scrolling beneath it is not covered by the notice at its own position.
+      const { left, right, top, bottom } = item.getBoundingClientRect();
+      const rect = { left, right, top: top + scrollY, bottom: bottom + scrollY };
       return area + Math.max(0, Math.min(notice.right, rect.right) - Math.max(notice.left, rect.left)) *
         Math.max(0, Math.min(notice.bottom, rect.bottom) - Math.max(notice.top, rect.top));
     }, 0);
