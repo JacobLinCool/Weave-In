@@ -160,24 +160,25 @@ button:disabled { cursor: wait; opacity: .55; }
 }
 
 @media (max-width: 900px) {
-  .room-header { display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(3, 44px); gap: 6px 8px; padding: 8px 12px; }
-  .room-header .brand span:last-child, .people-count, .icon-button--wide span, .icon-button--leave span { display: none; }
-  .icon-button--leave, .icon-button--wide { padding: 0; }
+  .room-header { display: grid; grid-template-columns: auto minmax(0, 1fr) 44px 44px auto; gap: 6px 8px; padding: 8px 12px; }
+  .room-header .brand span:last-child, .people-count, .icon-button--wide span { display: none; }
+  .icon-button--wide { padding: 0; }
   .room-header > .icon-button { min-height: 44px; }
   .room-header__identity { padding-left: 10px; }
   .room-header__status { grid-row: 2; grid-column: 1 / -1; gap: 8px; }
   .meeting-timer { order: 1; }
   .room-connection__people { display: inline; }
+  .caption-status { min-width: 0; white-space: normal; }
 }
 
 /* Phones keep the header to two rows, so it can stay on screen above the panels. */
 @media (max-width: 600px) {
   .room-connection:not(.is-reconnecting, .is-restored),
   .room-connection:is(.is-reconnecting, .is-restored) + .room-connection__people { display: none; }
-  .caption-problem:has(button) > :not(button) { display: none; }
-  .room-header__status:has(.caption-problem, .is-reconnecting, .is-restored) .meeting-timer { display: none; }
-  .room-header__status:is(:has(.is-reconnecting), :has(.is-restored):has(.caption-problem)) .caption-status { min-width: 44px; padding: 4px 12px; }
-  .room-header__status:is(:has(.is-reconnecting), :has(.is-restored):has(.caption-problem)) .caption-status > span { display: none; }
+  .caption-problem > :not(button) { display: none; }
+  .room-header__status:has(.caption-problem, .room-connection.is-reconnecting, .is-restored) .meeting-timer { display: none; }
+  .room-header__status:is(:has(.room-connection.is-reconnecting), :has(.is-restored):has(.caption-problem)) .caption-status { min-width: 44px; padding: 4px 12px; }
+  .room-header__status:is(:has(.room-connection.is-reconnecting), :has(.is-restored):has(.caption-problem)) .caption-status > span { display: none; }
   .room-notice { font-size: 12px; line-height: 14px; }
 }
 
@@ -193,7 +194,9 @@ button:disabled { cursor: wait; opacity: .55; }
 }
 
 @media (max-width: 360px) {
-  .room-header { grid-template-columns: minmax(0, 1fr) repeat(3, 44px); }
+  .room-header { grid-template-columns: minmax(0, 1fr) 44px 44px auto; }
+  .caption-status { gap: 6px; padding-inline: 8px; font-size: 12px; }
+  .caption-problem button { padding-inline: 6px; font-size: 12px; }
   .room-header .brand { display: none; }
 }
 
@@ -218,12 +221,20 @@ button:disabled { cursor: wait; opacity: .55; }
 .video-tile-shell--presentation, .video-tile-shell--presentation .video-tile { min-height: 0; height: 100%; }
 .stage-presentation { flex: 1 1 0; min-height: 0; height: 100%; display: flex; flex-direction: column; gap: 10px; }
 .stage-presentation__screen { flex: 1; }
-.stage-presentation__screen .video-tile__meta { right: auto; padding: 5px 10px; border-radius: 8px; background: rgba(20,26,51,.88); }
+.stage-presentation__screen { display: flex; flex-direction: column; gap: 8px; background: var(--stage, #10142a); }
+.stage-presentation__screen .video-tile-shell { flex: 1; min-height: 0; }
+.stage-presentation__bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.stage-presentation__bar p { min-width: 0; margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.stage-presentation__bar button, .transcript-actions button { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13px; font-weight: 600; cursor: pointer; }
+.stage-presentation__bar button:hover, .transcript-actions button:hover { background: var(--raised); }
+.stage-presentation__screen:fullscreen { padding: 10px; }
+.transcript-actions { flex: none; display: flex; justify-content: flex-end; padding: 10px 14px 0; }
 /* One reserved line keeps speech readable while a screen or the board has the stage. */
 .stage-caption { flex: none; display: grid; align-items: center; min-height: 46px; padding: 0 4px; }
 .stage-caption p { margin: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 16px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
 .stage-caption p.is-interim { color: #cfcabf; }
-.stage-caption strong { margin-right: 6px; color: var(--accent); font-weight: 600; }
+.stage-caption strong { margin-right: 6px; font-weight: 600; }
+.stage-caption--grid, .stage-caption__notice { display: none; }
 .invite-prompt { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 16px; margin-top: 12px; }
 .invite-prompt p { margin: 0; color: var(--muted); font-size: 14px; }
 .invite-prompt .secondary-button { min-height: 44px; font-size: 14px; }
@@ -304,7 +315,8 @@ button:disabled { cursor: wait; opacity: .55; }
   .side-panel { width: auto; flex: 0 0 auto; height: max(calc(100dvh - 177px), 340px); max-height: none; border-left: 0; border-top: 1px solid var(--line); }
   .meeting-stage { flex: 1 0 auto; min-height: 0; }
   .stage-presentation { flex: none; height: auto; }
-  .stage-presentation__screen { flex: none; height: auto; aspect-ratio: 16 / 9; max-height: 60svh; }
+  .stage-presentation__screen { flex: none; height: auto; }
+  .stage-presentation__screen:not(:fullscreen) .video-tile-shell { flex: none; height: auto; aspect-ratio: 16 / 9; max-height: 56svh; }
   .stage-presentation__strip { height: 104px; }
   .stage-presentation__strip .video-tile-shell { flex-basis: 160px; height: 96px; }
 }
@@ -349,6 +361,9 @@ button:disabled { cursor: wait; opacity: .55; }
 .language-option.is-selected { border-color: var(--accent); background: rgba(var(--accent-rgb),.12); }
 .language-option:has(input:disabled) { opacity: .45; cursor: not-allowed; }
 .language-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.language-option__check { position: absolute; top: 9px; right: 9px; display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--field-line); border-radius: 5px; color: var(--accent-ink); }
+.language-option.is-selected .language-option__check { border-color: var(--accent); background: var(--accent); }
+.language-option__native, .language-option__label { padding-right: 22px; }
 .language-option__native { font-weight: 660; }
 .language-option__label { color: var(--muted); font-size: 12px; }
 .segmented { display: inline-flex; margin-bottom: 10px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); }
@@ -566,6 +581,7 @@ button:disabled { cursor: wait; opacity: .55; }
 .private-notice-actions button:not(.private-notice-link) { flex: 1 1 auto; justify-content: center; min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--ink); font-weight: 500; }
 .private-notice-actions button:not(.private-notice-link):hover { border-color: var(--dim); }
 .private-notice-link { min-width: 32px; justify-content: center; }
+.private-notice-toast .private-notice-hint, .private-notice-history .private-notice-hint { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .private-notice-history { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px; font-size: 13px; overflow-wrap: anywhere; }
 .private-notice-history > p { color: var(--muted); }
 .private-notice-history article { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); }
@@ -589,7 +605,7 @@ button:disabled { cursor: wait; opacity: .55; }
 .personal-chat-panel .private-notice-history { overflow-y: auto; flex: none; max-height: 42%; }
 @media (max-width: 980px) {
   /* An open reminder needs its actions more than the empty conversation needs its introduction. */
-  .personal-chat-panel .private-notice-history { max-height: 62%; }
+  .personal-chat-panel .private-notice-history { max-height: max(120px, min(62%, calc(100% - 290px))); }
   .personal-chat-panel:has(.private-reminder-list[open]) .agent-empty { display: none; }
 }
 
@@ -669,6 +685,7 @@ button:disabled { cursor: wait; opacity: .55; }
 /* Fingers need larger targets than a pointer does. */
 @media (pointer: coarse) {
   .icon-button, .preview-toggle, .file-card__action--icon { min-width: 44px; min-height: 44px; }
+  .stage-presentation__bar button, .transcript-actions button,
   .file-card__action, .segmented button, .pdf-preview__controls button, .board-demo__controls button,
   .private-notice-toast button, .private-notice-history button, .private-notice-actions button:not(.private-notice-link) { min-height: 44px; }
   .private-notice-link { min-width: 44px; padding-inline: 8px; }
@@ -678,4 +695,19 @@ button:disabled { cursor: wait; opacity: .55; }
   .landing__nav .icon-button--wide { min-height: 44px; }
   .chat-composer textarea { font-size: 16px; }
   .keyboard-hint { display: none; }
+}
+
+/* Phones read captions from one line above the controls. It stays in view with every panel and leaves faces clear. */
+@media (max-width: 600px) {
+  .stage-caption { min-height: 42px; }
+  .stage-caption--grid, .stage-caption__notice { display: grid; }
+  .stage-caption p { font-size: 15px; line-height: 1.35; }
+  .stage-caption .stage-caption__notice { color: #ffc1b6; font-size: 14px; }
+  .video-grid .tile-caption { display: none; }
+  .stage-caption + .meeting-footer { margin-top: 4px; }
+  .side-panel { height: max(calc(100dvh - 217px), 340px); }
+}
+@media (min-width: 981px) {
+  /* The open Room panel already shows Omni's request. */
+  .side-panel__tabs button.is-active > .private-unread { display: none; }
 }

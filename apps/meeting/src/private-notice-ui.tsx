@@ -171,6 +171,7 @@ function ReminderActions({ notice, onSpeak, onDiscuss }: { notice: PrivateNotice
       {onSpeak && <button type="button" disabled={busy} onClick={() => void run(onSpeak)}>Speak for me</button>}
       {onDiscuss && <button type="button" disabled={busy} onClick={() => void run(onDiscuss)}>Discuss privately</button>}
     </div>
+    {onSpeak && <p className="private-notice-hint">“Speak for me”: Muse reads this text aloud to everyone.</p>}
     {error && <p role="alert">{error}</p>}
   </>;
 }

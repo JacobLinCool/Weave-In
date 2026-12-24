@@ -25,6 +25,13 @@ const holdSubmit = (event: Event): void => {
   early = ((event as SubmitEvent).submitter as HTMLButtonElement | null)?.value === 'create' ? 'create' : 'join';
 };
 root.addEventListener('submit', holdSubmit);
+// Enter would submit through the form's first button, Create; in the code field it means Join.
+const holdEnter = (event: KeyboardEvent): void => {
+  if (event.key !== 'Enter' || event.isComposing || event.target !== earlyField('roomCode')) return;
+  event.preventDefault();
+  if (!new URLSearchParams(window.location.search).has('room')) early = 'join';
+};
+root.addEventListener('keydown', holdEnter as EventListener);
 
 // The built HTML carries prerendered public markup; keep it until the page can replace it.
 void page.then((element) => {
@@ -32,6 +39,7 @@ void page.then((element) => {
   const [start, end] = [active?.selectionStart ?? null, active?.selectionEnd ?? null];
   flushSync(() => createRoot(root).render(element));
   root.removeEventListener('submit', holdSubmit);
+  root.removeEventListener('keydown', holdEnter as EventListener);
   const field = active?.name ? earlyField(active.name) : null;
   if (early) root.querySelector<HTMLButtonElement>(`.room-panel button[type="submit"]${early === 'create' ? '[value="create"]' : ':not([value="create"])'}`)?.click();
   if (field) { field.focus({ preventScroll: true }); field.setSelectionRange(start, end); }

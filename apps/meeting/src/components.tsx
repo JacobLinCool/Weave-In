@@ -9,10 +9,13 @@ import {
   CameraOff,
   Captions,
   Check,
+  Copy,
   Link,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   Paperclip,
   PhoneOff,
   Presentation,
@@ -127,10 +130,10 @@ export function VideoTile({
         {hidden && <div className="video-tile__avatar" aria-hidden="true">{initial}</div>}
         {!presentation && <div className="video-tile__shade" />}
         <CaptionBubble caption={caption} />
-        <div className="video-tile__meta">
-          <span>{name}{local && name !== 'You' ? ' · You' : ''}{presentation ? ' · Presenting' : ''}</span>
-          {muted && !presentation && <MicOff size={14} aria-label="Microphone muted" />}
-        </div>
+        {!presentation && <div className="video-tile__meta">
+          <span>{name}{local && name !== 'You' ? ' · You' : ''}</span>
+          {muted && <MicOff size={14} aria-label="Microphone muted" />}
+        </div>}
       </div>
     </article>
   );
@@ -153,15 +156,51 @@ function isCaptionCurrent(caption: CaptionState | null): boolean {
   return Boolean(caption?.text) && (!caption!.final || Date.now() - caption!.at < CAPTION_LINGER_MS);
 }
 
-/** The latest caption while a shared screen or the whiteboard leaves no room on the video tiles. */
-export function StageCaption({ captions }: { captions: Array<{ name: string; caption: CaptionState }> }): ReactNode {
+/** Shared content with its presenter named above it, so nothing covers what is being shown. */
+export function PresentationStage({ name, local, stream }: { name: string; local: boolean; stream: MediaStream }): ReactNode {
+  const screen = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const update = (): void => setExpanded(document.fullscreenElement === screen.current);
+    document.addEventListener('fullscreenchange', update);
+    return () => document.removeEventListener('fullscreenchange', update);
+  }, []);
+  const expand = (): void => {
+    const element = screen.current;
+    const video = element?.querySelector('video') as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null | undefined;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    // iPhone only allows its native player to fill the screen.
+    else if (element?.requestFullscreen) void element.requestFullscreen().catch(() => undefined);
+    else video?.webkitEnterFullscreen?.();
+  };
+  return <div className="stage-presentation__screen" ref={screen}>
+    <div className="stage-presentation__bar">
+      <p>{local ? 'You are presenting' : `${name} is presenting`}</p>
+      <button type="button" onClick={expand}>
+        {expanded ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}{expanded ? 'Exit full screen' : 'Full screen'}
+      </button>
+    </div>
+    <VideoTile name={name} stream={stream} muted={false} cameraOff={false} local={local} presentation />
+  </div>;
+}
+
+/** The latest caption on one line: whenever video tiles cannot show it, and always on phones.
+ * Without speech it can carry a caption problem that a phone's header has no room to explain. */
+export function StageCaption({ captions, notice, grid = false }: {
+  captions: Array<{ name: string; color: string; caption: CaptionState }>;
+  notice: string | null;
+  grid?: boolean;
+}): ReactNode {
   const latest = captions.filter(({ caption }) => isCaptionCurrent(caption))
     .sort((a, b) => b.caption.at - a.caption.at)[0];
   const caption = useCurrentCaption(latest?.caption ?? null);
-  return <div className="stage-caption">
-    {latest && caption && <p className={caption.final ? '' : 'is-interim'} data-testid="stage-caption">
-      <strong>{latest.name}</strong> {caption.text}
-    </p>}
+  return <div className={`stage-caption${grid ? ' stage-caption--grid' : ''}`}>
+    {latest && caption
+      ? <p className={caption.final ? '' : 'is-interim'} data-testid="stage-caption">
+        <strong style={{ color: threadText(latest.color) }}>{latest.name}</strong> {caption.text}
+      </p>
+      // The header already announces this to assistive technology.
+      : notice && <p className="stage-caption__notice" aria-hidden="true">{notice}</p>}
   </div>;
 }
 
@@ -362,11 +401,13 @@ export function RoomHeader({
 
 export function PreviewControls({
   micEnabled,
+  micBlocked = false,
   cameraEnabled,
   onToggleMic,
   onToggleCamera,
 }: {
   micEnabled: boolean;
+  micBlocked?: boolean | undefined;
   cameraEnabled: boolean;
   onToggleMic(): void;
   onToggleCamera(): void;
@@ -374,12 +415,13 @@ export function PreviewControls({
   return (
     <nav className="preview-controls" aria-label="Preview controls">
       <button
-        className={`preview-toggle ${micEnabled ? '' : 'is-off'}`}
+        className={`preview-toggle ${micEnabled && !micBlocked ? '' : 'is-off'}`}
         type="button"
         onClick={onToggleMic}
-        aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
+        aria-label={micBlocked ? 'Microphone blocked' : micEnabled ? 'Mute microphone' : 'Unmute microphone'}
+        disabled={micBlocked}
       >
-        {micEnabled ? <Mic size={18} /> : <MicOff size={18} />}
+        {micEnabled && !micBlocked ? <Mic size={18} /> : <MicOff size={18} />}
       </button>
       <button
         className={`preview-toggle ${cameraEnabled ? '' : 'is-off'}`}
@@ -635,6 +677,15 @@ export function SettingsDialog({
         </div>
 
         <div className={`settings-section ${settings.captionsEnabled ? '' : 'is-disabled'}`}>
+          <h3>Caption style</h3>
+          <div className="segmented" role="radiogroup" aria-label="Caption style">
+            <button type="button" role="radio" disabled={!settings.captionsEnabled} aria-checked={settings.mode === 'VERBATIM'} onClick={() => onChange({ mode: 'VERBATIM' })}>Verbatim</button>
+            <button type="button" role="radio" disabled={!settings.captionsEnabled} aria-checked={settings.mode === 'SMART'} onClick={() => onChange({ mode: 'SMART' })}>Smart</button>
+          </div>
+          <p className="settings-hint">Verbatim keeps every word as spoken. Smart adds punctuation and trims filler words.</p>
+        </div>
+
+        <div className={`settings-section ${settings.captionsEnabled ? '' : 'is-disabled'}`}>
           <h3>Languages I speak</h3>
           <p className="settings-hint">
             {selected.size === 0 ? 'Auto-detect is on. ' : ''}
@@ -651,21 +702,13 @@ export function SettingsDialog({
                     disabled={!settings.captionsEnabled || (!checked && limitReached)}
                     onChange={() => toggleLanguage(option.code)}
                   />
+                  <span className="language-option__check" aria-hidden="true">{checked && <Check size={14} strokeWidth={3} />}</span>
                   <span className="language-option__native">{option.native}</span>
                   <span className="language-option__label">{option.label}</span>
                 </label>
               );
             })}
           </div>
-        </div>
-
-        <div className={`settings-section ${settings.captionsEnabled ? '' : 'is-disabled'}`}>
-          <h3>Caption style</h3>
-          <div className="segmented" role="radiogroup" aria-label="Caption style">
-            <button type="button" role="radio" disabled={!settings.captionsEnabled} aria-checked={settings.mode === 'VERBATIM'} onClick={() => onChange({ mode: 'VERBATIM' })}>Verbatim</button>
-            <button type="button" role="radio" disabled={!settings.captionsEnabled} aria-checked={settings.mode === 'SMART'} onClick={() => onChange({ mode: 'SMART' })}>Smart</button>
-          </div>
-          <p className="settings-hint">Verbatim keeps every word as spoken. Smart adds punctuation and trims filler words.</p>
         </div>
 
         <footer className="dialog__footer">
@@ -832,7 +875,18 @@ function TranscriptPanel({
   const live = Object.entries(interims).filter(([, interim]) => interim.text);
   const list = useAutoScroll([transcript.map((line) => line.text).join('\n'), live.map(([, interim]) => interim.text).join('\n')]);
   const divider = joinDividerIndex(transcript, joinedAt);
-  return (
+  const [copyResult, copy] = useCopyFeedback(async () => {
+    try {
+      await navigator.clipboard.writeText(transcript.map((line) => `[${formatTime(line.at)}] ${line.name}: ${line.text}`).join('\n'));
+      return true;
+    } catch { return false; }
+  });
+  const copyLabel = { idle: 'Copy transcript', copied: 'Transcript copied', failed: 'Copy failed' }[copyResult];
+  return (<>
+    {transcript.length > 0 && <div className="transcript-actions">
+      <button type="button" onClick={copy}>{copyResult === 'copied' ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}{copyLabel}</button>
+      <span className="visually-hidden" role="status">{copyResult === 'idle' ? '' : copyLabel}</span>
+    </div>}
     <ol ref={list} className="panel-list" data-testid="transcript-list">
       {transcript.length === 0 && live.length === 0 && (
         <li className="panel-empty">Each participant transcribes their own microphone and streams the text here.</li>
@@ -857,7 +911,7 @@ function TranscriptPanel({
         </li>
       ))}
     </ol>
-  );
+  </>);
 }
 
 /**

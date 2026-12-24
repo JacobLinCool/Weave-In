@@ -468,7 +468,7 @@ describe('transcription token endpoint', () => {
     ['RATE_LIMIT_UNAVAILABLE', tokenEnv({ limit: async () => { throw new Error('limiter unavailable'); } }),
       'Speech transcription is temporarily unavailable. Please try again.'],
     ['TOKEN_SERVICE_UNAVAILABLE', tokenEnv(allowingRateLimiter(), { GEMINI_API_KEY: undefined }),
-      'Captions are not set up here. Talking and chat still work.'],
+      'Captions are unavailable right now. Talking and chat still work.'],
   ] as const)('uses the Worker error %s to show the correct client message', async (code, env, message) => {
     const provision = vi.fn<typeof fetch>();
     const response = await issueTranscriptionToken(tokenRequest(), env, provision);

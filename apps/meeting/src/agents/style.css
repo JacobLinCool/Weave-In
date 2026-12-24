@@ -97,6 +97,14 @@
 @media (prefers-reduced-motion: reduce) { .room-chat-panel > .agent-panel--group { transition: none; } }
 .room-chat-panel .agent-group { border: 0; margin: 0; padding: 0; }
 .room-chat-panel .agent-group > p { margin-block: 6px 10px; font-size: 13px; }
+/* While Omni only listens, its status sits beside the name instead of taking its own row. */
+.room-chat-panel .agent-group:not(:has(.agent-group__actions)) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; }
+.room-chat-panel .agent-group:not(:has(.agent-group__actions)) > .agent-actions { display: contents; }
+.room-chat-panel .agent-group:not(:has(.agent-group__actions)) h3 { grid-area: 1 / 1; }
+.room-chat-panel .agent-group:not(:has(.agent-group__actions)) > p { grid-area: 2 / 1; margin: 2px 0 0; }
+.room-chat-panel .agent-group:not(:has(.agent-group__actions)) .agent-group__tools { grid-area: 1 / 2 / 3 / 3; }
+.room-chat-panel .agent-group:not(:has(.agent-group__actions)) > .agent-enable-audio { grid-column: 1 / -1; }
+.agent-group__tools { display: flex; gap: 8px; }
 .agent-group__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .agent-group__actions .agent-action { flex: 1; }
 @media (max-width: 980px) { .room-chat-panel > .agent-panel--group:not(:has(.agent-form)) { flex: none; max-height: none; } }

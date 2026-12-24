@@ -21,6 +21,8 @@ const browser = await chromium.launch({
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE,
 });
+// Phones show the latest caption on one line instead of on each tile.
+const CAPTION = '[data-testid="tile-caption"]:visible, [data-testid="stage-caption"]:visible';
 const results = [];
 const status = (page) => page.locator('.caption-status');
 const waitText = (page, selector, text) => page.locator(selector).filter({ hasText: text }).first().waitFor();
@@ -82,7 +84,7 @@ async function captureViewport(page, row, state) {
     const problem = document.querySelector('.caption-problem');
     const retry = problem?.querySelector('button');
     const noticeShown = room ? shown(room) && (!retry || shown(retry)) :
-      problem ? shown(problem.querySelector('#caption-problem-detail')) || shown(retry) : shown(document.querySelector('.room-connection-row'));
+      problem ? shown(problem.querySelector('#caption-problem-detail')) || [...document.querySelectorAll('.stage-caption p')].some(shown) : shown(document.querySelector('.room-connection-row'));
     // Only the notices trade places; every other control must stay on screen.
     const controls = [...document.querySelectorAll(selector)]
       .filter(el => !el.matches('.room-connection, #caption-problem-detail') || shown(el)).map(el => {
@@ -113,7 +115,7 @@ async function captureViewport(page, row, state) {
     assert.equal(snapshot.scrollY, 0, state);
     assert.equal(snapshot.overlaps, false, state);
     assert.equal(snapshot.noticeShown, true, `${state}: the relevant notice is visible`);
-    if (state !== 'translated-both-notices') {
+    if (!state.startsWith('translated-')) {
       assert.equal(snapshot.stage.top, row.viewports.disabled.stage.top, state);
       assert.equal(snapshot.stage.bottom, row.viewports.disabled.stage.bottom, state);
     }
@@ -481,16 +483,16 @@ async function journey(width, height) {
     const beforeInterims = await page.evaluate(() => window.__measure.live.length);
     for (const text of ['We', 'We can', 'We can check']) {
       send(guest, text);
-      await waitText(page, '[data-testid="tile-caption"]', text);
-      await waitText(host.page, '[data-testid="tile-caption"]', text);
+      await waitText(page, CAPTION, text);
+      await waitText(host.page, CAPTION, text);
     }
     row.interimLive = await page.evaluate(index => window.__measure.live.slice(index), beforeInterims);
     const sent = performance.now();
     send(guest, 'We can check the demo.', true);
-    await waitText(host.page, '[data-testid="tile-caption"]', 'We can check the demo.');
+    await waitText(host.page, CAPTION, 'We can check the demo.');
     row.remoteCaptionMs = Math.round(performance.now() - sent);
     send(guest, 'I will bring the notes.', true);
-    await waitText(page, '[data-testid="tile-caption"]', 'I will bring the notes.');
+    await waitText(page, CAPTION, 'I will bring the notes.');
     await page.waitForTimeout(1_150);
     row.captionLive = (await page.evaluate(() => window.__measure.live)).filter(entry =>
       /We can check the demo\.|I will bring the notes\./.test(entry.text));
@@ -499,12 +501,12 @@ async function journey(width, height) {
     if (setupRetry) await captureViewport(page, row, 'on');
 
     send(guest, 'This partial will be cleared.');
-    await waitText(page, '[data-testid="tile-caption"]', 'This partial will be cleared.');
+    await waitText(page, CAPTION, 'This partial will be cleared.');
     const recoveryStart = performance.now();
     await guest.service.at(-1).close({ code: 1011, reason: 'Synthetic disruption' });
     await page.waitForFunction(() => document.querySelector('.caption-status').textContent !== 'Captions on');
     row.speechRecovery = await status(page).innerText();
-    row.staleInterimDuringReconnect = await page.getByTestId('tile-caption')
+    row.staleInterimDuringReconnect = await page.locator(CAPTION)
       .filter({ hasText: 'This partial will be cleared.' }).count();
     row.speechRecoveryLayout = await layout(page);
     await page.screenshot({ path: `${output}/${width}-captions-reconnecting.png` });
@@ -612,7 +614,7 @@ async function journey(width, height) {
       assert.match(row.speechRecovery, /Captions reconnecting/);
       assert.equal(row.staleInterimDuringReconnect, 0);
       assert.match(row.roomRecovery, /Room connection interrupted/);
-      assert.match(row.unavailable, /Captions are not set up here/);
+      assert.match(row.unavailable, /Captions are unavailable right now/);
       assert.equal(row.tokenRequestsWhileDisabled, 0);
       assert.match(row.awaitingToken, /Captions starting/);
       for (const snapshot of [row.normalLayout, row.speechRecoveryLayout, row.unavailableLayout]) {
@@ -667,7 +669,7 @@ async function verifyConcurrentDisconnect(guest, host, row) {
   const { page } = guest;
   const partial = 'This unfinished sentence must not linger.';
   send(host, partial);
-  const tile = page.getByTestId('tile-caption').filter({ hasText: partial });
+  const tile = page.locator(CAPTION).filter({ hasText: partial });
   const interim = page.getByTestId('transcript-list').getByText(partial, { exact: true });
   await tile.waitFor();
   await interim.waitFor();
@@ -721,47 +723,52 @@ async function verifyConcurrentDisconnect(guest, host, row) {
   row.authorizationRefresh.recovered = true;
 }
 
+const GERMAN = {
+  '.room-connection': 'Die Verbindung zum Meeting wurde unterbrochen. Die Verbindung wird automatisch wiederhergestellt.',
+  '#caption-problem-detail': 'Die Spracherkennung ist momentan nicht verfügbar. Bitte versuchen Sie erneut, die Untertitel zu aktivieren.',
+  '.caption-problem button': 'Untertitel erneut versuchen',
+  '.caption-status > span': 'Untertitel nicht verfügbar',
+  '.side-panel__tabs button:nth-child(2)': 'Gesprächsprotokoll',
+};
+async function withGerman(page, selectors, action) {
+  await page.evaluate(({ translations, selectors }) => {
+    const original = selectors.map(selector => {
+      const el = document.querySelector(selector);
+      if (!el) throw new Error(`Missing notice to translate: ${selector}`);
+      const text = [...(el.querySelector('span') ?? el).childNodes].find(node => node.nodeType === Node.TEXT_NODE);
+      const value = text.data;
+      text.data = translations[selector];
+      return [text, value];
+    });
+    const language = document.documentElement.lang;
+    document.documentElement.lang = 'de';
+    window.__restoreTranslations = () => {
+      for (const [text, value] of original) text.data = value;
+      document.documentElement.lang = language;
+    };
+  }, { translations: GERMAN, selectors });
+  try { await action(); } finally { await page.evaluate(() => window.__restoreTranslations()); }
+}
+
 async function verifyTranslatedNotices(guest, row) {
   const { page } = guest;
+  const common = ['.caption-status > span', '.side-panel__tabs button:nth-child(2)'];
+  // An earlier reconnect can still be showing its brief confirmation.
+  await page.locator('.room-connection.is-restored').waitFor({ state: 'detached' });
+  await withGerman(page, ['#caption-problem-detail', '.caption-problem button', ...common],
+    () => captureViewport(page, row, 'translated-caption-problem'));
   guest.holdRoom();
   try {
     await page.evaluate(() => window.__roomConnections.at(-1).close(4000, 'Synthetic signaling disruption'));
     await waitText(page, '.room-connection', 'Reconnecting automatically');
     await captureViewport(page, row, 'both-notices');
-    await page.evaluate(() => {
-      window.__measure.marks.push({ name: 'apply-german-text', at: performance.now() });
-      const translations = {
-        '.room-connection': 'Die Verbindung zum Meeting wurde unterbrochen. Die Verbindung wird automatisch wiederhergestellt.',
-        '#caption-problem-detail': 'Die Spracherkennung ist momentan nicht verfügbar. Bitte versuchen Sie erneut, die Untertitel zu aktivieren.',
-        '.caption-problem button': 'Untertitel erneut versuchen',
-        '.caption-status > span': 'Untertitel nicht verfügbar',
-        '.side-panel__tabs button:nth-child(2)': 'Gesprächsprotokoll',
-      };
-      const original = Object.entries(translations).filter(([selector]) => document.querySelector(selector)).map(([selector, value]) => {
-        const el = document.querySelector(selector);
-        const text = [...(el.querySelector('span') ?? el).childNodes].find(node => node.nodeType === Node.TEXT_NODE);
-        const originalValue = text.data;
-        text.data = value;
-        return [text, originalValue];
-      });
-      const language = document.documentElement.lang;
-      document.documentElement.lang = 'de';
-      window.__restoreTranslations = () => {
-        window.__measure.marks.push({ name: 'restore-english-text', at: performance.now() });
-        for (const [text, value] of original) text.data = value;
-        document.documentElement.lang = language;
-      };
-    });
-    try {
+    await withGerman(page, ['.room-connection', ...common], async () => {
       await captureViewport(page, row, 'translated-both-notices');
-      if (expectViewportFixes) {
-        const tab = page.getByRole('tab', { name: /^Gesprächsprotokoll\s*3$/ });
-        assert.equal(await tab.count(), 1, 'The translated tab name includes its count');
-        assert.equal(await tab.getAttribute('aria-selected'), 'true');
-      }
-    } finally {
-      await page.evaluate(() => window.__restoreTranslations());
-    }
+      if (!expectViewportFixes) return;
+      const tab = page.getByRole('tab', { name: /^Gesprächsprotokoll\s*3$/ });
+      assert.equal(await tab.count(), 1, 'The translated tab name includes its count');
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+    });
   } finally {
     guest.releaseRoom();
   }

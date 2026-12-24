@@ -1,4 +1,4 @@
-import { ArrowRight, Camera, CameraOff, LoaderCircle, Settings, Sparkles } from 'lucide-react';
+import { ArrowRight, Camera, LoaderCircle, MicOff, Settings, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Brand, THREAD_COLORS, WeaveMark } from './brand';
 import { ErrorNotice, PreviewControls, VideoTile } from './components';
@@ -241,12 +241,13 @@ function RoomPanel(props: LandingProps): ReactNode {
         ) : (
           <button className={`preview-prompt ${props.mediaBlocked ? 'is-blocked' : ''}`} type="button" onClick={props.onPreview}>
             {props.mediaBlocked
-              ? <><CameraOff size={22} aria-hidden="true" /><strong>Microphone unavailable</strong><span>Fix access, then select to try again.</span></>
+              ? <><MicOff size={22} aria-hidden="true" /><strong>Microphone unavailable</strong><span>Fix access, then select to try again.</span></>
               : <><Camera size={22} aria-hidden="true" /><strong>Start preview</strong><span>Allow camera and microphone access.</span></>}
           </button>
         )}
         <PreviewControls
           micEnabled={props.micEnabled}
+          micBlocked={props.mediaBlocked}
           cameraEnabled={props.cameraEnabled}
           onToggleMic={props.onToggleMic}
           onToggleCamera={props.onToggleCamera}
@@ -281,7 +282,7 @@ function RoomPanel(props: LandingProps): ReactNode {
         </label>
         {props.invitedRoom ? (
           <>
-            <p className="invite-note" data-testid="invite-note">You were invited to room <strong>{props.invitedRoom}</strong>.</p>
+            <p className="invite-note" data-testid="invite-note">You’re invited. Add your name, then join.</p>
             <div className="join-row">
               <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
               <button className="primary-button primary-button--join" type="submit" aria-disabled={props.connecting}>

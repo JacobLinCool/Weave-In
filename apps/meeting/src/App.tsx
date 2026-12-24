@@ -29,6 +29,7 @@ import {
   RoomHeader,
   SettingsDialog,
   SidePanel,
+  PresentationStage,
   StageCaption,
   VideoTile,
   type CaptionAnnouncements,
@@ -1142,7 +1143,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     return (
       <>
       <MeetingSurface
-        groupPanel={agentRuntime ? <AgentPanel runtime={agentRuntime} mode="group" isHost={selfRef.current?.isHost ?? false} /> : null}
+        groupPanel={agentRuntime ? <AgentPanel runtime={agentRuntime} mode="group" captionsLive={settings.captionsEnabled && !captionPaused && transcription.status === 'transcribing'} isHost={selfRef.current?.isHost ?? false} /> : null}
         noticeActions={{
           onSpeak: async (text) => { if (!agentRuntime) throw new Error('Muse is reconnecting. Please try again.'); await agentRuntime.speakForMe(text); },
           onDiscuss: async (text) => { if (!agentRuntime) throw new Error('Muse is reconnecting. Please try again.'); await agentRuntime.discussReminder(text); setPanelTab('assistant'); },
@@ -1326,13 +1327,15 @@ function MeetingSurface(props: {
     }),
   ];
   // Not tied to this participant's own caption setting: it also carries everyone else's speech.
-  const stageCaption = <StageCaption captions={[
-    { id: SELF, name: 'You' },
-    ...participants.map((participant) => ({ id: participant.identity.peerId, name: participant.identity.name })),
-  ].flatMap(({ id, name }) => {
-    const caption = props.captions[id];
-    return caption ? [{ name, caption }] : [];
-  })} />;
+  const stageCaption = <StageCaption grid={!props.whiteboardOpen && !presentation}
+    notice={props.captionsEnabled && !props.captionPaused ? props.transcription.error?.message ?? null : null}
+    captions={[
+      { id: SELF, name: 'You', seat: 0 },
+      ...participants.map((participant) => ({ id: participant.identity.peerId, name: participant.identity.name, seat: participant.seat })),
+    ].flatMap(({ id, name, seat }) => {
+      const caption = props.captions[id];
+      return caption ? [{ name, color: threadColor(seat).hex, caption }] : [];
+    })} />;
   return (
     <main className="meeting-shell">
       <CaptionAnnouncer ref={props.captionAnnouncerRef} />
@@ -1357,14 +1360,12 @@ function MeetingSurface(props: {
             <><div id="meeting-whiteboard"><Whiteboard store={props.whiteboard} onApi={props.onWhiteboardApi} /></div>{stageCaption}<div className="whiteboard-video-strip">{tiles}</div></>
           ) : presentation ? (
             <div className="stage-presentation">
-              <div className="stage-presentation__screen">
-                <VideoTile name={presentation.name} stream={presentation.stream} muted={false} cameraOff={false} local={presentation.local} presentation />
-              </div>
+              <PresentationStage name={presentation.name} stream={presentation.stream} local={presentation.local} />
               {stageCaption}
               <div className="stage-presentation__strip">{tiles}</div>
             </div>
           ) : (
-            <div className="video-grid" data-count={Math.min(tiles.length, 8)}>{tiles}</div>
+            <><div className="video-grid" data-count={Math.min(tiles.length, 8)}>{tiles}</div>{stageCaption}</>
           )}
           {participants.length === 0 && !props.whiteboardOpen && !presentation && !props.reconnecting && <InvitePrompt onCopy={props.onCopy} />}
           {props.error && !props.reconnecting && <ErrorNotice message={props.error} onDismiss={props.onDismissError} />}
@@ -1439,7 +1440,7 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
 
 function mediaErrorMessage(cause: unknown): string {
   const name = cause instanceof Error || cause instanceof DOMException ? cause.name : '';
-  if (name === 'NotAllowedError') return 'Your browser is blocking the microphone. Allow it in the site settings beside the address bar, then try again. You can still join muted.';
+  if (name === 'NotAllowedError') return 'Your browser is blocking the microphone. Allow it in the site settings beside the address bar, then try again. Once it is allowed, you can join muted.';
   if (name === 'NotFoundError') return 'No microphone was found. Connect one, then try again.';
   return 'The microphone could not start. Close other apps that use it, then try again.';
 }

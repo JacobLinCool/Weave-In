@@ -8,7 +8,7 @@ import { Markdown } from '../markdown';
 import { Dictation } from './dictation';
 import './style.css';
 
-export function AgentPanel({ runtime, isHost, mode = 'personal' }: { runtime: AgentRuntime; isHost: boolean; mode?: 'personal' | 'group' }): ReactNode {
+export function AgentPanel({ runtime, isHost, mode = 'personal', captionsLive = true }: { runtime: AgentRuntime; isHost: boolean; captionsLive?: boolean; mode?: 'personal' | 'group' }): ReactNode {
   const view = useSyncExternalStore(runtime.subscribe, runtime.snapshot);
   const dictation = useMemo(() => new Dictation(runtime.ctx), [runtime]);
   const dictated = useSyncExternalStore(dictation.subscribe, dictation.snapshot);
@@ -70,10 +70,10 @@ export function AgentPanel({ runtime, isHost, mode = 'personal' }: { runtime: Ag
   return <div ref={panel} className={`agent-panel${mode === 'personal' ? ' agent-panel--personal' : ` agent-panel--group${group?.phase === 'raised' && !view.room.approval ? ' agent-panel--active' : ''}`}`}>
     {(error || view.error || dictated.error) && <p className="agent-error" role="alert">{error ?? view.error ?? dictated.error}</p>}
     {!creating && !editing && mode !== 'personal' && <section className="agent-group" aria-label="Omni">
-      <header className="agent-actions"><h3>Omni</h3>{group ? <><button className="agent-icon-button" aria-label="Omni settings" title="Omni settings" onClick={() => { setEditing(group.id); setCreating(null); }}><Settings size={20} /></button>{(isHost || group.owner === runtime.ctx.peerId) && <button className="agent-icon-button" aria-label="Remove Omni" title="Remove Omni" onClick={() => runtime.remove(group.id)}><Trash2 size={20} /></button>}</> : <button className="agent-action agent-add agent-icon-button" aria-label={addingGroup ? 'Adding Omni' : 'Add Omni'} title="Add Omni" disabled={addingGroup} onClick={() => {
+      <header className="agent-actions"><h3>Omni</h3><div className="agent-group__tools">{group ? <><button className="agent-icon-button" aria-label="Omni settings" title="Omni settings" onClick={() => { setEditing(group.id); setCreating(null); }}><Settings size={20} /></button>{(isHost || group.owner === runtime.ctx.peerId) && <button className="agent-icon-button" aria-label="Remove Omni" title="Remove Omni" onClick={() => runtime.remove(group.id)}><Trash2 size={20} /></button>}</> : <button className="agent-action agent-add agent-icon-button" aria-label={addingGroup ? 'Adding Omni' : 'Add Omni'} title="Add Omni" disabled={addingGroup} onClick={() => {
         setAddingGroup(true);
         run(async () => { try { await runtime.create(defaultAgentConfig('group')); } finally { setAddingGroup(false); } });
-      }}><Plus size={18} aria-hidden="true" /></button>}</header>
+      }}><Plus size={18} aria-hidden="true" /></button>}</div></header>
       {!view.ready && group && <button className="agent-enable-audio" onClick={() => run(() => runtime.enable())}><Volume2 size={16} aria-hidden="true" /> Enable assistant audio on this device</button>}
       {group?.phase === 'idle' && <p role="status">{view.groupStatus}</p>}
       {group && group.phase !== 'idle' && <>
@@ -82,7 +82,7 @@ export function AgentPanel({ runtime, isHost, mode = 'personal' }: { runtime: Ag
           {group.phase === 'raised' && !view.room.approval && <button type="button" className="agent-action" onClick={() => runtime.approveGroup()}><Volume2 size={16} aria-hidden="true" /> Allow Omni to speak</button>}
           <button onClick={() => runtime.command({ type: 'agent-cancel', id: group.id })}><Square size={14} aria-hidden="true" /> Stop</button>
         </div>
-        {group.phase === 'raised' && !view.room.approval && <p className="agent-note">Or say “Omni, go ahead” / “Omni，請發言” with captions enabled.</p>}
+        {group.phase === 'raised' && !view.room.approval && <p className="agent-note">{captionsLive ? 'Or say “Omni, go ahead” / “Omni，請發言”.' : 'Voice approval needs captions, which are not running right now.'}</p>}
       </>}
     </section>}
     {!creating && !editing && mode !== 'group' && !view.personal && <section className="agent-personal" aria-label="Muse">
@@ -162,7 +162,7 @@ function AgentForm({ initialConfig, editing = false, onSave, onCancel }: { initi
     <h3>{editing ? 'Settings' : 'Add'} · {config.kind === 'personal' ? 'Muse' : 'Omni'}</h3>
     {editing && <p className="agent-note">Saving stops current agent work and applies the new settings. Conversation history is kept.</p>}
     {error && <p role="alert" className="agent-error">{error}</p>}
-    <fieldset disabled={busy}><legend>Type and role</legend>
+    <fieldset disabled={busy}><legend>Name and language</legend>
 
       <label className="agent-field">Display name<input required maxLength={40} value={config.name} onChange={(event) => set('name', event.target.value)} /></label>
       <label className="agent-field">Response language<input required maxLength={80} value={config.language} onChange={(event) => set('language', event.target.value)} aria-describedby="agent-language-help" /></label><p id="agent-language-help" className="agent-note">Use “auto” to follow the conversation, or name a language.</p>
