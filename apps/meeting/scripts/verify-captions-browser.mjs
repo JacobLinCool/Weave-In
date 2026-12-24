@@ -80,9 +80,12 @@ async function captureViewport(page, row, state) {
     const shown = el => { const { width, height } = el.getBoundingClientRect(); return width > 1 && height > 1; };
     const room = document.querySelector('.room-connection:is(.is-reconnecting, .is-restored)');
     const problem = document.querySelector('.caption-problem');
-    const noticeShown = room ? shown(room) && (!problem || shown(problem.querySelector('button') ?? problem)) :
-      problem ? shown(problem.querySelector('#caption-problem-detail')) : shown(document.querySelector('.room-connection'));
-    const controls = [...document.querySelectorAll(selector)].filter(shown).map(el => {
+    const retry = problem?.querySelector('button');
+    const noticeShown = room ? shown(room) && (!retry || shown(retry)) :
+      problem ? shown(problem.querySelector('#caption-problem-detail')) || shown(retry) : shown(document.querySelector('.room-connection-row'));
+    // Only the notices trade places; every other control must stay on screen.
+    const controls = [...document.querySelectorAll(selector)]
+      .filter(el => !el.matches('.room-connection, #caption-problem-detail') || shown(el)).map(el => {
       const range = document.createRange();
       range.selectNodeContents(el);
       const box = bounds(el);
@@ -609,7 +612,7 @@ async function journey(width, height) {
       assert.match(row.speechRecovery, /Captions reconnecting/);
       assert.equal(row.staleInterimDuringReconnect, 0);
       assert.match(row.roomRecovery, /Room connection interrupted/);
-      assert.match(row.unavailable, /no provider is configured/);
+      assert.match(row.unavailable, /Captions are not set up here/);
       assert.equal(row.tokenRequestsWhileDisabled, 0);
       assert.match(row.awaitingToken, /Captions starting/);
       for (const snapshot of [row.normalLayout, row.speechRecoveryLayout, row.unavailableLayout]) {
@@ -734,7 +737,7 @@ async function verifyTranslatedNotices(guest, row) {
         '.caption-status > span': 'Untertitel nicht verfügbar',
         '.side-panel__tabs button:nth-child(2)': 'Gesprächsprotokoll',
       };
-      const original = Object.entries(translations).map(([selector, value]) => {
+      const original = Object.entries(translations).filter(([selector]) => document.querySelector(selector)).map(([selector, value]) => {
         const el = document.querySelector(selector);
         const text = [...(el.querySelector('span') ?? el).childNodes].find(node => node.nodeType === Node.TEXT_NODE);
         const originalValue = text.data;

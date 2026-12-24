@@ -119,7 +119,7 @@ export class AgentRuntime {
   #snapshot(): AgentView {
     const discussionCount = this.#discussion().length;
     return { room: this.#state, personal: this.#personal(), group: this.#state.agents.find((agent) => agent.config.kind === 'group') ?? null,
-      groupStatus: this.#state.automation.published >= GROUP_MAX_INTERVENTIONS ? 'Five suggestions shared; automatic review is finished for this room.' : this.#now() < this.#state.automation.nextPublishAt ? 'Giving the room time to discuss.' : discussionCount < GROUP_MIN_RECORDS ? `Waiting for public discussion (${discussionCount}/${GROUP_MIN_RECORDS}). Enable captions for speech, or use Room chat.` : 'Watching for new public discussion.',
+      groupStatus: this.#state.automation.published >= GROUP_MAX_INTERVENTIONS ? 'Five suggestions shared; automatic review is finished for this room.' : this.#now() < this.#state.automation.nextPublishAt ? 'Giving the room time to discuss.' : discussionCount < GROUP_MIN_RECORDS ? `Waiting for public discussion (${discussionCount}/${GROUP_MIN_RECORDS}). Captioned speech and Room chat both count.` : 'Watching for new public discussion.',
       personalActive: this.#operations.has('personal') || this.#queue.length > 0 || this.#publicRequestPending,
       lines: [...this.#lines], status: this.#status, error: this.#error, voice: !!this.#operations.get('personal')?.microphone, ready: this.#ready, queued: this.#queue.length, publicPersonalSpeaking: this.#publicRequestPending || this.#operations.get('personal')?.audience === 'public' || this.#queue.some((item) => item.audience === 'public') };
   }

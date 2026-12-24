@@ -21,6 +21,7 @@ import {
   Send,
   Settings,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
@@ -38,6 +39,7 @@ const CAPTION_LINGER_MS = 6_000;
 const CAPTION_MANUAL_RETRY_DELAY_MS = 5_000;
 const CAPTION_ANNOUNCEMENT_INTERVAL_MS = 1_000;
 const ROOM_RESTORED_MS = 8_000;
+const COPY_FEEDBACK_MS = 1_600;
 
 export interface CaptionState {
   text: string;
@@ -202,6 +204,33 @@ export function CaptionAnnouncer({ ref }: { ref: Ref<CaptionAnnouncements> }): R
   </div>;
 }
 
+type CopyResult = 'idle' | 'copied' | 'failed';
+const COPY_LABELS: Record<CopyResult, string> = { idle: 'Copy link', copied: 'Link copied', failed: 'Copy failed' };
+
+/** Reports what the clipboard actually did, then returns to the idle label. */
+function useCopyFeedback(onCopy: () => Promise<boolean>): [CopyResult, () => void] {
+  const [result, setResult] = useState<CopyResult>('idle');
+  useEffect(() => {
+    if (result === 'idle') return;
+    const timer = window.setTimeout(() => setResult('idle'), COPY_FEEDBACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  return [result, () => void onCopy().then((succeeded) => setResult(succeeded ? 'copied' : 'failed'))];
+}
+
+export function InvitePrompt({ onCopy }: { onCopy(): Promise<boolean> }): ReactNode {
+  const [result, copy] = useCopyFeedback(onCopy);
+  const label = { idle: 'Copy invite link', copied: 'Invite link copied', failed: 'Copy failed' }[result];
+  return <div className="invite-prompt">
+    <p>You’re the only one here.</p>
+    <button type="button" className="secondary-button" onClick={copy}>
+      {result === 'copied' ? <Check size={17} aria-hidden="true" /> : <Link size={17} aria-hidden="true" />}
+      {label}
+    </button>
+    <span className="visually-hidden" role="status">{result === 'idle' ? '' : label}</span>
+  </div>;
+}
+
 export function RoomHeader({
   roomCode,
   startedAt,
@@ -231,7 +260,7 @@ export function RoomHeader({
   onCopy(): Promise<boolean>;
   onLeave(): void;
 }): ReactNode {
-  const [copied, setCopied] = useState(false);
+  const [copyResult, copy] = useCopyFeedback(onCopy);
   const title = useRef<HTMLHeadingElement>(null);
   const captionToggle = useRef<HTMLButtonElement>(null);
   useEffect(() => title.current?.focus(), []);
@@ -258,13 +287,6 @@ export function RoomHeader({
       if (document.activeElement === button) captionToggle.current?.focus({ preventScroll: true });
     };
   }, []);
-  const copy = (): void => {
-    void onCopy().then((succeeded) => {
-      if (!succeeded) return;
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1_600);
-    });
-  };
   const [showRestored, setShowRestored] = useState(false);
   useEffect(() => {
     setShowRestored(roomRestored);
@@ -272,6 +294,8 @@ export function RoomHeader({
     const timer = window.setTimeout(() => setShowRestored(false), ROOM_RESTORED_MS);
     return () => window.clearTimeout(timer);
   }, [roomRestored]);
+  const connection = reconnecting ? 'Room connection interrupted. Reconnecting automatically.' :
+    showRestored ? 'Room connection restored.' : 'Room connected';
   return (
     <div className="room-top">
       <header className="room-header">
@@ -287,7 +311,7 @@ export function RoomHeader({
             type="button"
             aria-label="Captions"
             aria-pressed={captionsEnabled}
-            aria-describedby={detail ? 'caption-control-description caption-problem-detail' : 'caption-control-description'}
+            aria-describedby={detail && !reconnecting ? 'caption-control-description caption-problem-detail' : 'caption-control-description'}
             onClick={onToggleCaptions}
           >
             <Captions size={16} aria-hidden="true" />
@@ -295,42 +319,42 @@ export function RoomHeader({
           </button>
           <span id="caption-control-description" hidden>Transcribe your microphone and share the text with the room.</span>
           <span className="visually-hidden" role="status">{detail ? `${label}. ${detail}` : label}</span>
+          <span className="visually-hidden" role="status">{connection}</span>
           {startedAt !== null && <MeetingTimer startedAt={startedAt} />}
-        </div>
-        <div className="room-notices">
-          <div className="room-notice room-connection-row">
-            <span className={`room-connection${reconnecting ? ' is-reconnecting' : showRestored ? ' is-restored' : ''}`} role="status">
-              {reconnecting ? 'Room connection interrupted. Reconnecting automatically.' :
-                showRestored ? 'Room connection restored.' : 'Room connected'}
-            </span>
-            <span className="room-connection__people">{people} of {MAX_PARTICIPANTS} people</span>
-          </div>
-          {detail && (
-            <div className="caption-problem room-notice">
-              <AlertCircle size={16} aria-hidden="true" />
-              <span id="caption-problem-detail" title={detail}>{detail}</span>
-              {problem?.code !== 'NO_MICROPHONE' && (
-                <button ref={retainCaptionFocus} type="button" onClick={() => {
-                  setConnectionSlow(false);
-                  setManualRetryAttempt(attempt => attempt + 1);
-                  captionToggle.current?.focus();
-                  onRetryCaptions();
-                }}>Retry captions</button>
-              )}
+          <div className="room-notices">
+            <div className="room-notice room-connection-row">
+              {reconnecting && <WifiOff size={16} aria-hidden="true" />}
+              <span aria-hidden="true" className={`room-connection${reconnecting ? ' is-reconnecting' : showRestored ? ' is-restored' : ''}`}>{connection}</span>
+              <span className="room-connection__people">{people} of {MAX_PARTICIPANTS} people</span>
             </div>
-          )}
+            {/* Retrying captions cannot restore the room, so a lost connection is shown on its own. */}
+            {detail && !reconnecting && (
+              <div className="caption-problem room-notice">
+                <AlertCircle size={16} aria-hidden="true" />
+                <span id="caption-problem-detail" title={detail}>{detail}</span>
+                {problem?.code !== 'NO_MICROPHONE' && (
+                  <button ref={retainCaptionFocus} type="button" onClick={() => {
+                    setConnectionSlow(false);
+                    setManualRetryAttempt(attempt => attempt + 1);
+                    captionToggle.current?.focus();
+                    onRetryCaptions();
+                  }}>Retry captions</button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         <span className="people-count" role="img" aria-label={`${people} of ${MAX_PARTICIPANTS} people`}><Users size={16} aria-hidden="true" /> {people}/{MAX_PARTICIPANTS}</span>
         <button className="icon-button" type="button" onClick={onOpenSettings} aria-label="Settings" title="Settings">
           <Settings size={17} />
         </button>
         <button className="icon-button icon-button--wide" type="button" onClick={copy} aria-label="Copy meeting link" title="Copy an invite link that opens this room">
-          {copied ? <Check size={17} /> : <Link size={17} />}<span>{copied ? 'Link copied' : 'Copy link'}</span>
+          {copyResult === 'copied' ? <Check size={17} /> : copyResult === 'failed' ? <AlertCircle size={17} /> : <Link size={17} />}<span>{COPY_LABELS[copyResult]}</span>
         </button>
         <button className="icon-button icon-button--danger icon-button--leave" type="button" onClick={onLeave} aria-label="Leave meeting">
           <PhoneOff size={17} /><span>Leave</span>
         </button>
-        <span className="visually-hidden" role="status">{copied ? 'Meeting link copied' : ''}</span>
+        <span className="visually-hidden" role="status">{copyResult === 'idle' ? '' : COPY_LABELS[copyResult]}</span>
       </header>
     </div>
   );
@@ -426,6 +450,9 @@ export function SidePanel({
   noticeActions,
   autoReminders,
   privateNotices,
+  roomIndicator,
+  fileError,
+  onDismissFileError,
   tab,
   onTabChange,
   messages,
@@ -442,6 +469,10 @@ export function SidePanel({
   noticeActions: NoticeActions;
   autoReminders: AutoReminders;
   privateNotices: PrivateNotices;
+  /** Marks the Room tab while something there needs a decision. */
+  roomIndicator?: ReactNode;
+  fileError: string | null;
+  onDismissFileError(): void;
   tab: SidePanelTab;
   onTabChange(tab: SidePanelTab): void;
   messages: ChatMessage[];
@@ -503,6 +534,7 @@ export function SidePanel({
             <Icon size={15} aria-hidden="true" />
             <span>{label}</span>
             {counts[key] > 0 && <>{' '}<em>{counts[key]}</em></>}
+            {key === 'chat' && roomIndicator}
             {key === 'assistant' && unread && <span className="private-unread" aria-label="Unread reminders" />}
           </button>
         ))}
@@ -513,7 +545,7 @@ export function SidePanel({
           {tab === key && (key === 'assistant'
             ? <div className="personal-chat-panel"><PrivateNoticeHistory store={privateNotices} monitor={autoReminders} {...noticeActions} />{agentPanel}</div>
             : key === 'chat'
-              ? <div className="room-chat-panel">{groupPanel}<ChatPanel messages={messages} files={files} joinedAt={joinedAt} onSend={onSendChat} onShareFiles={onShareFiles} onDownloadFile={onDownloadFile} /></div>
+              ? <div className="room-chat-panel">{groupPanel}<ChatPanel fileError={fileError} onDismissFileError={onDismissFileError} messages={messages} files={files} joinedAt={joinedAt} onSend={onSendChat} onShareFiles={onShareFiles} onDownloadFile={onDownloadFile} /></div>
               : <TranscriptPanel transcript={transcript} interims={interims} joinedAt={joinedAt} />)}
         </div>
       ))}
@@ -646,6 +678,8 @@ export function SettingsDialog({
 }
 
 function ChatPanel({
+  fileError,
+  onDismissFileError,
   messages,
   files,
   joinedAt,
@@ -653,6 +687,8 @@ function ChatPanel({
   onShareFiles,
   onDownloadFile,
 }: {
+  fileError: string | null;
+  onDismissFileError(): void;
   messages: ChatMessage[];
   files: Record<string, SharedFile>;
   joinedAt: string | null;
@@ -663,6 +699,7 @@ function ChatPanel({
   const [draft, setDraft] = useState('');
   const [dropping, setDropping] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const attach = useRef<HTMLButtonElement>(null);
   const dragDepth = useRef(0);
   const list = useAutoScroll([messages.length]);
   const divider = joinDividerIndex(messages, joinedAt);
@@ -730,6 +767,7 @@ function ChatPanel({
         ))}
         {divider !== null && <JoinDivider at={joinedAt} position={divider} />}
       </ol>
+      {fileError && <ErrorNotice message={fileError} onDismiss={() => { attach.current?.focus(); onDismissFileError(); }} />}
       <form className="chat-composer" onSubmit={submit}>
         <input
           ref={picker}
@@ -744,6 +782,7 @@ function ChatPanel({
           }}
         />
         <button
+          ref={attach}
           className="chat-composer__attach"
           type="button"
           onClick={() => picker.current?.click()}
@@ -768,7 +807,7 @@ function ChatPanel({
           onChange={(event) => setDraft(event.target.value)}
         />
         <button type="submit" aria-label="Send" disabled={!draft.trim()}><Send size={16} /></button>
-        <span id="chat-compose-hint" className="chat-composer__hint">Markdown supported · Shift+Enter for a new line</span>
+        <span id="chat-compose-hint" className="chat-composer__hint">Markdown supported<span className="keyboard-hint"> · Shift+Enter for a new line</span></span>
       </form>
       {dropping && (
         <div className="drop-overlay" aria-hidden="true">

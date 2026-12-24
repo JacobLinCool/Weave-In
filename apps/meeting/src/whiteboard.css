@@ -7,6 +7,7 @@
 .whiteboard-video-strip { display:flex; flex-shrink:0; gap:8px; height:72px; overflow:auto; margin-top:10px; }
 .stage-caption + .whiteboard-video-strip { margin-top:0; }
 .whiteboard-video-strip > * { min-width:110px; max-width:128px; flex:1; }
+.whiteboard .excalidraw .HintViewer { color:#5c665f; }
 .whiteboard-video-strip .tile-caption { display:none; }
 .whiteboard-video-strip .video-tile-shell,.whiteboard-video-strip .video-tile { min-height:0; height:100%; }
 

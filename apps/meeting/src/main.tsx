@@ -17,7 +17,13 @@ function readEarlyInput() {
   return { displayName: earlyField('displayName')?.value, roomCode: earlyField('roomCode')?.value };
 }
 // Until the app loads, submitting the prerendered form would reload the page and drop what was typed.
-const holdSubmit = (event: Event): void => event.preventDefault();
+// Remember the request and carry it out once the app can. An invitation shows a different form, so ask again there.
+let early: 'create' | 'join' | null = null;
+const holdSubmit = (event: Event): void => {
+  event.preventDefault();
+  if (new URLSearchParams(window.location.search).has('room')) return;
+  early = ((event as SubmitEvent).submitter as HTMLButtonElement | null)?.value === 'create' ? 'create' : 'join';
+};
 root.addEventListener('submit', holdSubmit);
 
 // The built HTML carries prerendered public markup; keep it until the page can replace it.
@@ -27,6 +33,7 @@ void page.then((element) => {
   flushSync(() => createRoot(root).render(element));
   root.removeEventListener('submit', holdSubmit);
   const field = active?.name ? earlyField(active.name) : null;
+  if (early) root.querySelector<HTMLButtonElement>(`.room-panel button[type="submit"]${early === 'create' ? '[value="create"]' : ':not([value="create"])'}`)?.click();
   if (field) { field.focus({ preventScroll: true }); field.setSelectionRange(start, end); }
 }, () => {
   for (const control of root.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) {

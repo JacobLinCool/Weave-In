@@ -14,7 +14,7 @@
 .agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .agent-actions h3 { flex: 1; margin: 0; }
 .agent-field { display: grid; gap: 6px; margin: 14px 0; font-size: 13px; }
-.agent-field :is(input, select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid #303a6b; border-radius: 8px; background: #141a33; color: #f3eee3; padding: 10px; font: inherit; font-size: 15px; line-height: 1.5; caret-color: #e9b44c; }
+.agent-field :is(input, select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--field-line); border-radius: 8px; background: #141a33; color: #f3eee3; padding: 10px; font: inherit; font-size: 15px; line-height: 1.5; caret-color: #e9b44c; }
 .agent-field textarea { resize: vertical; }
 .agent-field textarea::placeholder { color: #c9c4b8; }
 .agent-panel fieldset { min-width: 0; margin: 20px 0; padding: 0; border: 0; }
@@ -24,7 +24,8 @@
 .agent-warning, .agent-error { background: #232b52; border: 1px solid #e9b44c; border-radius: 8px; padding: 12px; font-size: 13px; }
 .agent-error { border-color: #ff806d; }
 .agent-panel details { margin: 16px 0; font-size: 13px; }
-.agent-panel summary { cursor: pointer; }
+.agent-panel summary { min-height: 44px; padding-block: 10px; cursor: pointer; font-size: 14px; }
+.agent-panel button.agent-enable-audio { width: 100%; margin: 8px 0 0; }
 .agent-summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 16px; font-size: 13px; }
 .agent-summary dt { color: #c9c4b8; }
 .agent-summary dd { margin: 0; overflow-wrap: anywhere; }
@@ -58,7 +59,7 @@
 .agent-empty .agent-empty__example { margin-top: 20px; padding-left: 12px; border-left: 2px solid var(--line); font-size: 14px; }
 .agent-compose { flex: none; padding-top: 12px; }
 .agent-compose__status { margin: 0 0 8px; }
-.agent-compose__input { border: 1px solid var(--line); border-radius: 16px; background: var(--base); padding: 12px; }
+.agent-compose__input { border: 1px solid var(--field-line); border-radius: 16px; background: var(--base); padding: 12px; }
 .agent-compose__input:focus-within { border-color: var(--accent); }
 .agent-compose textarea { display: block; width: 100%; min-height: 52px; max-height: min(160px, 24dvh); field-sizing: content; resize: none; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 16px; line-height: 1.5; padding: 2px 4px; caret-color: var(--accent); }
 .agent-compose textarea:focus-visible { outline: none; }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUp, AudioLines, LoaderCircle, LockKeyhole, Mic, Plus, Send, Settings, Square, Trash2, Volume2 } from 'lucide-react';
+import { ArrowLeft, ArrowUp, AudioLines, LoaderCircle, LockKeyhole, Mic, Plus, Settings, Square, Trash2, Volume2 } from 'lucide-react';
 import { parseAgentConfig, type AgentConfig, type AgentKind } from './contracts';
 import { AgentRuntime } from './runtime';
 import { defaultAgentConfig } from './config';
@@ -68,13 +68,13 @@ export function AgentPanel({ runtime, isHost, mode = 'personal' }: { runtime: Ag
     });
   };
   return <div ref={panel} className={`agent-panel${mode === 'personal' ? ' agent-panel--personal' : ` agent-panel--group${group?.phase === 'raised' && !view.room.approval ? ' agent-panel--active' : ''}`}`}>
-    {!editing && !view.ready && mode === 'group' && group && <button onClick={() => run(() => runtime.enable())}><Volume2 size={16} /> Enable assistant audio on this device</button>}
     {(error || view.error || dictated.error) && <p className="agent-error" role="alert">{error ?? view.error ?? dictated.error}</p>}
     {!creating && !editing && mode !== 'personal' && <section className="agent-group" aria-label="Omni">
       <header className="agent-actions"><h3>Omni</h3>{group ? <><button className="agent-icon-button" aria-label="Omni settings" title="Omni settings" onClick={() => { setEditing(group.id); setCreating(null); }}><Settings size={20} /></button>{(isHost || group.owner === runtime.ctx.peerId) && <button className="agent-icon-button" aria-label="Remove Omni" title="Remove Omni" onClick={() => runtime.remove(group.id)}><Trash2 size={20} /></button>}</> : <button className="agent-action agent-add agent-icon-button" aria-label={addingGroup ? 'Adding Omni' : 'Add Omni'} title="Add Omni" disabled={addingGroup} onClick={() => {
         setAddingGroup(true);
         run(async () => { try { await runtime.create(defaultAgentConfig('group')); } finally { setAddingGroup(false); } });
       }}><Plus size={18} aria-hidden="true" /></button>}</header>
+      {!view.ready && group && <button className="agent-enable-audio" onClick={() => run(() => runtime.enable())}><Volume2 size={16} aria-hidden="true" /> Enable assistant audio on this device</button>}
       {group?.phase === 'idle' && <p role="status">{view.groupStatus}</p>}
       {group && group.phase !== 'idle' && <>
         <p role="status">{({ preparing: 'Analyzing public discussion…', raised: view.room.approval ? 'Approved · waiting for a quiet moment' : 'Omni is ready. Allow it to speak to the room.', speaking: 'Speaking to everyone', waiting: 'Waiting for an available device' })[group.phase]}</p>
@@ -100,7 +100,7 @@ export function AgentPanel({ runtime, isHost, mode = 'personal' }: { runtime: Ag
         {view.lines.map((line) => <article key={line.id} className={`agent-line agent-line--${line.role}`}>
           <header><strong>{line.role === 'user' ? 'You' : line.name}</strong>{line.audience === 'public' && <span>Shared with the room</span>}{line.playback === 'interrupted' && <span>Interrupted</span>}</header>
           {line.role === 'assistant' ? <Markdown text={line.text} /> : <p>{line.text}</p>}
-          {!dictating && runtime.canSpeakReply(line.id) && <button className="agent-icon-button agent-line__send" type="button" aria-label="Send to everyone" aria-describedby={`send-tip-${line.id}`} onMouseEnter={() => setTooltipDismissed(false)} onFocus={() => setTooltipDismissed(false)} onClick={() => run(() => runtime.speakReply(line.id))}><Send size={20} aria-hidden="true" />{!tooltipDismissed && <span id={`send-tip-${line.id}`} className="agent-line__tooltip" role="tooltip">Read aloud to everyone</span>}</button>}
+          {!dictating && runtime.canSpeakReply(line.id) && <button className="agent-icon-button agent-line__send" type="button" aria-label="Send to everyone" aria-describedby={`send-tip-${line.id}`} onMouseEnter={() => setTooltipDismissed(false)} onFocus={() => setTooltipDismissed(false)} onClick={() => run(() => runtime.speakReply(line.id))}><Volume2 size={20} aria-hidden="true" />{!tooltipDismissed && <span id={`send-tip-${line.id}`} className="agent-line__tooltip" role="tooltip">Read aloud to everyone</span>}</button>}
         </article>)}
       </div>
       {view.publicPersonalSpeaking && <div className="agent-public-status"><p role="status">Speaking to everyone · {view.status}</p></div>}
@@ -137,6 +137,13 @@ export function AgentPanel({ runtime, isHost, mode = 'personal' }: { runtime: Ag
   </div>;
 }
 
+/** Marks the Room tab while Omni's prepared question waits for someone to approve it. */
+export function OmniWaiting({ runtime }: { runtime: AgentRuntime }): ReactNode {
+  const view = useSyncExternalStore(runtime.subscribe, runtime.snapshot);
+  return view.group?.phase === 'raised' && !view.room.approval
+    ? <span className="private-unread" role="img" aria-label="Omni is waiting for approval" /> : null;
+}
+
 function AgentForm({ initialConfig, editing = false, onSave, onCancel }: { initialConfig: AgentConfig; editing?: boolean; onSave(config: AgentConfig): Promise<void>; onCancel(): void }): ReactNode {
   const [config, setConfig] = useState(initialConfig);
   const [review, setReview] = useState(false);
@@ -158,8 +165,10 @@ function AgentForm({ initialConfig, editing = false, onSave, onCancel }: { initi
     <fieldset disabled={busy}><legend>Type and role</legend>
 
       <label className="agent-field">Display name<input required maxLength={40} value={config.name} onChange={(event) => set('name', event.target.value)} /></label>
-      <label className="agent-field">Role and task instructions (Markdown)<textarea required rows={6} maxLength={8000} value={config.instructions} onChange={(event) => set('instructions', event.target.value)} /></label>
       <label className="agent-field">Response language<input required maxLength={80} value={config.language} onChange={(event) => set('language', event.target.value)} aria-describedby="agent-language-help" /></label><p id="agent-language-help" className="agent-note">Use “auto” to follow the conversation, or name a language.</p>
+      <details className="agent-advanced"><summary>Role instructions (advanced)</summary>
+        <label className="agent-field">Role and task instructions (Markdown)<textarea required rows={6} maxLength={8000} value={config.instructions} onInvalid={(event) => { event.currentTarget.closest('details')!.open = true; }} onChange={(event) => set('instructions', event.target.value)} /></label>
+      </details>
     </fieldset>
     <fieldset disabled={busy}><legend>Information sources</legend>
       {config.kind === 'personal' ? <>

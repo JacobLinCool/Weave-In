@@ -56,6 +56,7 @@ function TimedNotice({
     const update = () => {
       const bounds = stage.getBoundingClientRect();
       const box = element.getBoundingClientRect();
+      const header = document.querySelector('.room-top')?.getBoundingClientRect();
       const footer = stage.querySelector('.meeting-footer')?.getBoundingClientRect();
       let bottom = Math.min(footer?.top ?? bounds.bottom, window.innerHeight) - 12;
       const obstacles = [...stage.querySelectorAll('.tile-caption, .stage-caption p, .error-notice')]
@@ -65,7 +66,7 @@ function TimedNotice({
       for (const obstacle of obstacles) {
         if (bottom > obstacle.top && bottom - box.height < obstacle.bottom) bottom = obstacle.top - 8;
       }
-      const next = { bottom: bounds.bottom - bottom, fits: bottom - box.height >= Math.max(bounds.top, 0) + 8 };
+      const next = { bottom: bounds.bottom - bottom, fits: bottom - box.height >= Math.max(bounds.top, header?.bottom ?? 0) + 8 };
       setPosition((old) => (old.bottom === next.bottom && old.fits === next.fits ? old : next));
     };
     const resize = new ResizeObserver(update);

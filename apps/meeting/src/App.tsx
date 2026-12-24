@@ -1,7 +1,7 @@
 import { requestTranscriptionToken, type IssuedToken } from './transcription-token';
 import { observeVoiceActivity } from './voice-activity';
 import { AgentRuntime } from './agents/runtime';
-import { AgentPanel } from './agents/panel';
+import { AgentPanel, OmniWaiting } from './agents/panel';
 import type { AgentRoomState, AgentLine } from './agents/contracts';
 import { captureWhiteboard } from './whiteboard-capture';
 import { editExcalidrawWhiteboard } from './whiteboard-webmcp';
@@ -18,11 +18,12 @@ import {
   type Transcription,
   type TranscriptState,
 } from '@weave-in/transcribe';
-import { Check, Link, LoaderCircle } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { threadColor, threadStyle } from './brand';
 import {
   ErrorNotice,
+  InvitePrompt,
   CaptionAnnouncer,
   MeetingControls,
   RoomHeader,
@@ -83,6 +84,7 @@ interface Presentation {
 const SELF = 'self';
 const DISPLAY_NAME_STORAGE_KEY = 'weave-in:display-name';
 const ROOM_QUERY_PARAM = 'room';
+const COPY_ERROR = 'The link could not be copied. Copy this page’s address to invite others.';
 const IDLE_TRANSCRIPTION: TranscriptionView = { status: 'idle', error: null };
 const MICROPHONE_UNAVAILABLE: TranscriptionView = {
   status: 'error',
@@ -131,6 +133,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
   const [recoveryWarning, setRecoveryWarning] = useState(false);
   const [recoveryWarningDismissed, setRecoveryWarningDismissed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [mediaBlocked, setMediaBlocked] = useState(false);
 
   const transcriptionRef = useRef<Transcription | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -158,7 +162,6 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
   const seatsRef = useRef(new Map<string, number>());
   const nextSeatRef = useRef(1);
   const fileShareRef = useRef<FileShare | null>(null);
-  const fileErrorRef = useRef<string | null>(null);
   const logRef = useRef(new MeetingLog());
   const selfRef = useRef<PeerIdentity | null>(null);
   const roomCodeRef = useRef('');
@@ -485,8 +488,14 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
         video: { width: { ideal: 1280 }, height: { ideal: 720 } },
       });
     } catch {
-      stream = await navigator.mediaDevices.getUserMedia({ audio });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio });
+      } catch (cause) {
+        setMediaBlocked(true);
+        throw new Error(mediaErrorMessage(cause));
+      }
     }
+    setMediaBlocked(false);
     for (const track of stream.getAudioTracks()) track.enabled = micRef.current;
     for (const track of stream.getVideoTracks()) track.enabled = cameraRef.current;
     localStreamRef.current = stream;
@@ -601,6 +610,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
       return;
     }
     setError(null);
+    setFileError(null);
+    setRecoveryWarningDismissed(false);
     whiteboard.reset();
     phaseRef.current = 'connecting';
     setPhase('connecting');
@@ -744,9 +755,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
       controllerRef.current = null;
       fileShareRef.current?.close();
       fileShareRef.current = null;
-      setError(cause instanceof Error && cause.name === 'NotAllowedError'
-        ? 'Allow microphone access in your browser, then try joining again.'
-        : cause instanceof Error ? cause.message : 'Unable to enter the room.');
+      setError(cause instanceof Error ? cause.message : 'Unable to enter the room.');
       phaseRef.current = 'lobby';
       setPhase('lobby');
     }
@@ -846,23 +855,17 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     return { id: message.id, at: message.at };
   };
 
-  const showFileError = (message: string): void => {
-    fileErrorRef.current = message;
-    setError(message);
-  };
-
   const shareFiles = (picked: File[]): void => {
     const share = fileShareRef.current;
     if (!share || phaseRef.current !== 'room') return;
-    // A new attempt replaces the last file error, but not a connection warning.
-    setError((current) => current === fileErrorRef.current ? null : current);
+    setFileError(null);
     for (const file of picked) {
       if (file.size > MAX_FILE_BYTES) {
-        showFileError(`“${file.name}” is ${formatMegabytes(file.size)} MB. Files up to ${formatMegabytes(MAX_FILE_BYTES)} MB can be shared.`);
+        setFileError(`“${file.name}” is ${formatMegabytes(file.size)} MB. Choose a file up to ${formatMegabytes(MAX_FILE_BYTES)} MB.`);
         continue;
       }
       if (file.size === 0) {
-        showFileError(`“${file.name}” is empty.`);
+        setFileError(`“${file.name}” is empty. Choose another file.`);
         continue;
       }
       const shared = share.share(file);
@@ -1173,7 +1176,12 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
         reconnecting={reconnecting}
         roomRestored={roomRestored}
         error={recoveryWarning && !recoveryWarningDismissed ? 'History is kept in this page only. Browser storage is unavailable; refreshing may lose it.' : error}
+        fileError={fileError}
+        onDismissFileError={() => setFileError(null)}
+        roomIndicator={agentRuntime ? <OmniWaiting runtime={agentRuntime} /> : null}
         onDismissError={() => {
+          // The dismissed button is about to unmount; keep keyboard users on the stage.
+          document.querySelector<HTMLButtonElement>('.meeting-controls button')?.focus();
           if (recoveryWarning && !recoveryWarningDismissed) setRecoveryWarningDismissed(true);
           else setError(null);
         }}
@@ -1194,9 +1202,10 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
         onCopy={async () => {
           try {
             await navigator.clipboard.writeText(roomLink(roomCode));
+            setError((current) => current === COPY_ERROR ? null : current);
             return true;
           } catch {
-            setError('The link could not be copied. Copy this page’s address to invite others.');
+            setError(COPY_ERROR);
             return false;
           }
         }}
@@ -1222,7 +1231,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
         storeDisplayName(value);
       }}
       onRoomCodeChange={(value) => setRoomInput(normalizeRoomInput(value))}
-      onPreview={() => void prepareMedia().catch(() => setError('Camera and microphone access is required.'))}
+      mediaBlocked={mediaBlocked}
+      onPreview={() => void prepareMedia().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : mediaErrorMessage(cause)))}
       onToggleMic={toggleMic}
       onToggleCamera={toggleCamera}
       onOpenSettings={openSettings}
@@ -1279,6 +1289,9 @@ function MeetingSurface(props: {
   onRetryCaptions(): void;
   onCopy(): Promise<boolean>;
   onDismissError(): void;
+  roomIndicator: ReactNode;
+  fileError: string | null;
+  onDismissFileError(): void;
   onLeave(): void;
 }): ReactNode {
   const participants = Object.values(props.participants);
@@ -1312,7 +1325,8 @@ function MeetingSurface(props: {
       );
     }),
   ];
-  const stageCaption = props.captionsEnabled && <StageCaption captions={[
+  // Not tied to this participant's own caption setting: it also carries everyone else's speech.
+  const stageCaption = <StageCaption captions={[
     { id: SELF, name: 'You' },
     ...participants.map((participant) => ({ id: participant.identity.peerId, name: participant.identity.name })),
   ].flatMap(({ id, name }) => {
@@ -1375,6 +1389,9 @@ function MeetingSurface(props: {
           noticeActions={props.noticeActions}
           autoReminders={props.autoReminders}
           privateNotices={props.privateNotices}
+          roomIndicator={props.roomIndicator}
+          fileError={props.fileError}
+          onDismissFileError={props.onDismissFileError}
           tab={props.panelTab}
           onTabChange={props.onPanelTab}
           messages={props.messages}
@@ -1390,16 +1407,6 @@ function MeetingSurface(props: {
       {props.leaving && <div className="leaving-overlay"><LoaderCircle className="spinner" size={24} /><span>Releasing local resources…</span></div>}
     </main>
   );
-}
-
-function InvitePrompt({ onCopy }: { onCopy(): Promise<boolean> }): ReactNode {
-  const [copied, setCopied] = useState(false);
-  return <div className="invite-prompt">
-    <p>You’re the only one here.</p>
-    <button type="button" className="secondary-button" onClick={() => void onCopy().then(setCopied)}>
-      {copied ? <Check size={17} aria-hidden="true" /> : <Link size={17} aria-hidden="true" />}{copied ? 'Invite link copied' : 'Copy invite link'}
-    </button>
-  </div>;
 }
 
 function findPresentation(
@@ -1429,6 +1436,13 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+
+function mediaErrorMessage(cause: unknown): string {
+  const name = cause instanceof Error || cause instanceof DOMException ? cause.name : '';
+  if (name === 'NotAllowedError') return 'Your browser is blocking the microphone. Allow it in the site settings beside the address bar, then try again. You can still join muted.';
+  if (name === 'NotFoundError') return 'No microphone was found. Connect one, then try again.';
+  return 'The microphone could not start. Close other apps that use it, then try again.';
+}
 
 function normalizeRoomInput(value: string): string {
   return value.toUpperCase().slice(0, 6);

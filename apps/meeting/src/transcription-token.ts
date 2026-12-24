@@ -16,7 +16,7 @@ export async function requestTranscriptionToken(signal?: AbortSignal): Promise<I
     const payload: unknown = await response.json().catch(() => null);
     const code = payload && typeof payload === 'object' && 'code' in payload ? payload.code : null;
     if (code === 'TOKEN_SERVICE_UNAVAILABLE') {
-      throw new Error('Speech transcription is unavailable: no provider is configured.');
+      throw new Error('Captions are not set up here. Talking and chat still work.');
     }
     throw new Error('Speech transcription is temporarily unavailable. Please try again.');
   }

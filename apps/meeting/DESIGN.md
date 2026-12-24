@@ -10,7 +10,7 @@ colors:
   line-soft: "#262f5a"
   ink: "#f3eee3"
   muted: "#c9c4b8"
-  dim: "#9a968c"
+  dim: "#aaa69b"
   interim: "#cfcabf"
   weld: "#e9b44c"
   weld-hover: "#f2c46a"
@@ -227,7 +227,8 @@ The landing uses generous, ruled sections. The room uses compact controls and gi
 | Cloth, panel, raised | `#141a33`, `#1b2242`, `#232b52` | Page ground, panels, fields and message surfaces. |
 | Stage | `#10142a` | Video and presentation surroundings. |
 | Line, line soft | `#303a6b`, `#262f5a` | Borders, dividers and scrollbars. |
-| Cotton, muted, dim | `#f3eee3`, `#c9c4b8`, `#9a968c` | Primary copy, supporting copy, metadata. |
+| Field line | `#6a75ab` | Input borders, at least 3:1 against the panel. |
+| Cotton, muted, dim | `#f3eee3`, `#c9c4b8`, `#aaa69b` | Primary copy, supporting copy, metadata. |
 | Gold, hover, ink | `#e9b44c`, `#f2c46a`, `#1a1408` | Primary actions, active tabs, focus and selection. |
 | Coral | `#ff806d` | Muted/off controls, Leave and errors. |
 | Verdigris, pale mint | `#5fc7a2`, `#97e9c6` | Live captions, active sharing and related status tints. |
@@ -284,11 +285,11 @@ The room panel's 6px selvedge contains eight equal color columns. The mark uses 
 
 The desktop room is a full-height shell with a 60px header and a flexible stage beside a side panel of `clamp(360px, 34vw, 560px)`. The header holds the brand, room code, caption status, elapsed meeting timer, connection and caption notices, participant count, Settings, Copy link and Leave. **Copy link** shows confirmation for 1.6 seconds, or an error when the clipboard is unavailable. Someone alone in the room also sees **Copy invite link** under their video.
 
-Notices use one reserved row, so failures and recovery do not move the stage. It sits inside the header above 1240px and becomes the header's last row below that. A caption problem replaces the healthy status; a lost or just-restored room takes priority over the caption detail, while **Retry captions** stays available. Errors on the stage can be dismissed.
+Notices use one reserved row, so failures and recovery do not move the stage. It sits inside the header above 1240px and shares the header's second row below that. A caption problem replaces the healthy status. A lost room is shown on its own, without **Retry captions**, which cannot restore it. At 600px and below, the caption status label and **Retry captions** stand in for the longer explanation. Errors can be dismissed; file errors appear beside the Room composer, other errors on the stage. A caption line for everyone's speech does not depend on the participant's own caption setting.
 
 The stage displays a responsive video grid, a shared-screen presentation with participant thumbnails, or the whiteboard with a short video strip. Local camera video is mirrored; remote cameras and shared screens are not. Speaking rings use the participant's color. Captions appear on the corresponding video tile, with interim text lighter than final text; final bubbles linger for six seconds. While a screen or the whiteboard has the stage, the latest caption and its speaker appear on one line below it. Nothing is drawn over a shared screen except the presenter's name.
 
-Controls provide microphone, camera, screen sharing and whiteboard access. On/off, loading and disabled states remain explicit. At 980px and below, the stage and side panel stack. The side panel follows the stage at 75dvh, so scrolling to it leaves the call controls in view. A shared screen keeps a 16:9 frame above the participant strip and controls. At 640px and below, five to eight participants use two columns. Header labels compress further at 820px and smaller widths. Touch devices get targets of at least 44px for these controls.
+Controls provide microphone, camera, screen sharing and whiteboard access. On/off, loading and disabled states remain explicit. At 980px and below, the stage and side panel stack. The two-row header stays at the top of the window, and the side panel fills the height left under it and the call controls, so Leave, caption status and the call controls remain available in every panel. A gold dot marks the Room tab while Omni waits for approval. A shared screen keeps a 16:9 frame above the participant strip and controls. At 640px and below, five to eight participants use two columns. Header labels compress further at 820px and smaller widths. Touch devices get targets of at least 44px for these controls.
 
 ### Room and Transcript
 
@@ -318,9 +319,9 @@ Muse is configured on join without starting private microphone capture. The tab 
 
 The composer separates three actions: **Live** at the left starts continuous private voice; microphone **Dictate** and the primary **Send** action sit at the right. Dictation fills an editable draft and shows audio level and a stop control while recording. Starting Live replaces the text input and its actions with a dedicated session bar showing **Connecting to Muse**, then **Live with Muse** and the current session status. **End** receives keyboard focus and remains available while connecting and throughout the conversation. Ending or failing the session restores the unsent draft and returns focus to the text input. Settings are unavailable during private voice capture so its stop control stays accessible. Private voice pauses the meeting microphone and captions and shows that state. A bounded response exposes **Stop response**; ongoing Live conversation remains active until ended or interrupted by an error.
 
-Private user messages align right on raised indigo. Assistant replies use a wider, neutral text surface. A completed assistant reply reveals a 44px **Send** icon button centered at its right edge on hover or keyboard focus; the button stays visible on touch devices and other devices without hover. The tooltip identifies public speech. This action authorizes a fresh session to read exactly the selected message aloud, omitting Markdown marks but without summarizing or elaborating. It does not publish a Room message. A visible Stop control ends that public turn, and the room's public-floor limit is ten minutes. The owner's microphone stays in its existing state; owner speech cancels Muse speech with no automatic restart.
+Private user messages align right on raised indigo. Assistant replies use a wider, neutral text surface. A completed assistant reply reveals a 44px **Send** button with a speaker icon centered at its right edge on hover or keyboard focus; the button stays visible on touch devices and other devices without hover. The tooltip identifies public speech. This action authorizes a fresh session to read exactly the selected message aloud, omitting Markdown marks but without summarizing or elaborating. It does not publish a Room message. A visible Stop control ends that public turn, and the room's public-floor limit is ten minutes. The owner's microphone stays in its existing state; owner speech cancels Muse speech with no automatic restart.
 
-Settings replace the personal conversation inline and provide **Back to Muse**. The form covers role, name, language, public-source scope, chat/system inclusion, screen/file permissions and optional Room posting. Whiteboard edits require a direct request; Room posting also requires its setting. Saving stops current work and applies the settings while retaining conversation history. A manually added Muse uses a review step before creation.
+Settings replace the personal conversation inline and provide **Back to Muse**. The form covers name, language, role instructions (collapsed under **advanced**), public-source scope, chat/system inclusion, screen/file permissions and optional Room posting. Whiteboard edits require a direct request; Room posting also requires its setting. Saving stops current work and applies the settings while retaining conversation history. A manually added Muse uses a review step before creation.
 
 ### Private reminders
 
@@ -334,7 +335,7 @@ Cotton text, a lock and **Muse · Only you** identify the audience. There is no 
 
 Omni's compact persistent card sits at the top of Room. Its states distinguish waiting for discussion, reviewing, awaiting approval, approved/waiting for quiet, speaking, unavailable device and the publication limit. Preparing, awaiting approval and speaking use a steady gold border/glow; status text remains the primary cue.
 
-A prepared question exposes **Allow Omni to speak** and the voice-approval instruction **“Omni, go ahead” / “Omni，請發言”**, which requires enabled captions. Preparation itself is silent. Approval applies only to the current question; new discussion or an expired draft invalidates it. Omni waits for quiet and an available public speaking turn before reading the approved question aloud. Its output appears in Transcript and replays as public assistant history.
+A prepared question exposes **Allow Omni to speak** and the voice-approval instruction **“Omni, go ahead” / “Omni，請發言”**, which requires enabled captions. Preparation itself is silent. The question's wording is not shown before approval. Approval applies only to the current question; new discussion or an expired draft invalidates it. Omni waits for quiet and an available public speaking turn before reading the approved question aloud. Its output appears in Transcript and replays as public assistant history.
 
 **Stop** cancels current work. Settings replace the Room card inline with a scrollable form and **Back to Room**, temporarily hiding chat. Everyone may edit shared settings; the host or Omni's owner can remove it. The Add button recreates Omni with defaults after removal. An audio-enable action appears when browser audio initialization needs a participant gesture.
 

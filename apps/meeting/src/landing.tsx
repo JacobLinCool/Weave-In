@@ -1,4 +1,4 @@
-import { ArrowRight, Camera, LoaderCircle, Settings, Sparkles } from 'lucide-react';
+import { ArrowRight, Camera, CameraOff, LoaderCircle, Settings, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Brand, THREAD_COLORS, WeaveMark } from './brand';
 import { ErrorNotice, PreviewControls, VideoTile } from './components';
@@ -49,6 +49,7 @@ interface LandingProps {
   cameraEnabled: boolean;
   connecting: boolean;
   error: string | null;
+  mediaBlocked?: boolean;
   onDisplayNameChange(value: string): void;
   onRoomCodeChange(value: string): void;
   onPreview(): void;
@@ -233,13 +234,15 @@ function RoomPanel(props: LandingProps): ReactNode {
       <div className="room-panel__selvedge" aria-hidden="true">
         {THREAD_COLORS.map((color) => <i key={color.name} style={{ background: color.hex }} />)}
       </div>
-      <h2 id="start-title">{props.invitedRoom ? `Join room ${props.invitedRoom}` : 'Start a room'}</h2>
+      <h2 id="start-title">{props.invitedRoom ? `Join room ${props.invitedRoom}` : 'Start or join a room'}</h2>
       <div className="preview-frame">
         {props.localStream ? (
           <VideoTile name={props.displayName || 'You'} stream={props.localStream} muted={!props.micEnabled} cameraOff={!props.cameraEnabled} local />
         ) : (
-          <button className="preview-prompt" type="button" onClick={props.onPreview}>
-            <Camera size={22} /><strong>Start preview</strong><span>Allow camera and microphone access.</span>
+          <button className={`preview-prompt ${props.mediaBlocked ? 'is-blocked' : ''}`} type="button" onClick={props.onPreview}>
+            {props.mediaBlocked
+              ? <><CameraOff size={22} aria-hidden="true" /><strong>Microphone unavailable</strong><span>Fix access, then select to try again.</span></>
+              : <><Camera size={22} aria-hidden="true" /><strong>Start preview</strong><span>Allow camera and microphone access.</span></>}
           </button>
         )}
         <PreviewControls
@@ -285,6 +288,7 @@ function RoomPanel(props: LandingProps): ReactNode {
                 {props.connecting ? <LoaderCircle className="spinner" size={18} /> : null} Join <ArrowRight size={17} />
               </button>
             </div>
+            {props.error && <ErrorNotice message={props.error} />}
             <div className="or-divider"><span>or start your own</span></div>
             <button className="secondary-button secondary-button--wide" type="submit" value="create" aria-disabled={props.connecting}>
               <Sparkles size={17} /> Create a room
@@ -304,7 +308,7 @@ function RoomPanel(props: LandingProps): ReactNode {
         )}
       </form>
       <div className="visually-hidden" role="status">{props.connecting ? 'Connecting to the room…' : ''}</div>
-      {props.error && <ErrorNotice message={props.error} />}
+      {props.error && !props.invitedRoom && <ErrorNotice message={props.error} />}
     </aside>
   );
 }
