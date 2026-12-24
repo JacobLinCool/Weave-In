@@ -78,11 +78,11 @@ export function AgentPanel({ runtime, isHost, mode = 'personal' }: { runtime: Ag
       {group?.phase === 'idle' && <p role="status">{view.groupStatus}</p>}
       {group && group.phase !== 'idle' && <>
         <p role="status">{({ preparing: 'Analyzing public discussion…', raised: view.room.approval ? 'Approved · waiting for a quiet moment' : 'Omni is ready. Allow it to speak to the room.', speaking: 'Speaking to everyone', waiting: 'Waiting for an available device' })[group.phase]}</p>
-        {group.phase === 'raised' && !view.room.approval && <>
-          <button type="button" className="agent-action" onClick={() => runtime.approveGroup()}><Volume2 size={16} aria-hidden="true" /> Allow Omni to speak</button>
-          <p className="agent-note">Or say “Omni, go ahead” / “Omni，請發言” with captions enabled.</p>
-        </>}
-        <button onClick={() => runtime.command({ type: 'agent-cancel', id: group.id })}><Square size={14} /> Stop</button>
+        <div className="agent-group__actions">
+          {group.phase === 'raised' && !view.room.approval && <button type="button" className="agent-action" onClick={() => runtime.approveGroup()}><Volume2 size={16} aria-hidden="true" /> Allow Omni to speak</button>}
+          <button onClick={() => runtime.command({ type: 'agent-cancel', id: group.id })}><Square size={14} aria-hidden="true" /> Stop</button>
+        </div>
+        {group.phase === 'raised' && !view.room.approval && <p className="agent-note">Or say “Omni, go ahead” / “Omni，請發言” with captions enabled.</p>}
       </>}
     </section>}
     {!creating && !editing && mode !== 'group' && !view.personal && <section className="agent-personal" aria-label="Muse">

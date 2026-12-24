@@ -248,9 +248,10 @@ Jost Variable is the main face, with Jost, Helvetica Neue, Arial and sans-serif 
 | Section heading | Jost 500, `clamp(30px, 3.4vw, 46px)`, line-height `1.05`, tracking `-.025em`. |
 | Room-panel heading | Jost 500, `20px`, tracking `-.01em`. |
 | Landing body | Jost 400, approximately `15.5–19px`, line-height `1.6–1.65`. |
-| Room rows | Jost `13px`, line-height `1.45`; author names and timestamps use smaller sizes. |
+| Room rows | Jost `14px`, line-height `1.45`; author names use `13px` and timestamps `12px`. Names use the thread color lightened with 28% white for contrast. |
+| Minimum | `12px` for interface text; transport labels are `13px`, or `11px` at 360px and narrower. |
 | Muse composer | Jost `16px`, line-height `1.5`, with a growing textarea. |
-| Tabs | Jost `11px/700`, uppercase, tracking `.04em`. |
+| Tabs | Jost `12px/700`, uppercase, tracking `.04em`. |
 | Room code | Azeret Mono `13px/600`, tracking `.13em`. |
 
 Display headings remain medium weight. Compact controls and captions use heavier weights for legibility. Timestamps in message lists use tabular figures. Monospace text is functional, not a second display voice.
@@ -265,7 +266,7 @@ A full-width gold announcement strip above the navigation presents the team's ad
 
 Following sections use a heading-and-content split with thin rules and generous vertical space. Agent roles are open rows, the workflow is numbered, and the whiteboard example is an illustrative SVG payment flow. **Codex draws** and **You refine** are native buttons with `aria-pressed`; changing the selection updates the diagram, accessible description and caption.
 
-At 1080px and below, the hero and sections stack. Invite visitors see the room form before the draft. At 720px and below, section navigation links hide while About and Settings remain, gutters and draft geometry shrink, and the hero title becomes `clamp(38px, 11vw, 56px)`. About is also available in the footer.
+At 1080px and below, the hero and sections stack. The room form comes before the draft, and invited visitors see the form first. Text typed into the prerendered form, its focus and its selection survive the app taking over. At 720px and below, section navigation links hide while About and Settings remain, gutters and draft geometry shrink, and the hero title becomes `clamp(38px, 11vw, 56px)`. About is also available in the footer.
 
 ### About
 
@@ -281,11 +282,13 @@ The room panel's 6px selvedge contains eight equal color columns. The mark uses 
 
 ## Meeting layout
 
-The desktop room is a full-height shell with a 60px header and a flexible stage beside a side panel of `clamp(360px, 34vw, 560px)`. The header holds the brand, room code, caption status, elapsed meeting timer, participant count, Settings, Copy link and Leave. **Copy link** shows confirmation for 1.6 seconds.
+The desktop room is a full-height shell with a 60px header and a flexible stage beside a side panel of `clamp(360px, 34vw, 560px)`. The header holds the brand, room code, caption status, elapsed meeting timer, connection and caption notices, participant count, Settings, Copy link and Leave. **Copy link** shows confirmation for 1.6 seconds, or an error when the clipboard is unavailable. Someone alone in the room also sees **Copy invite link** under their video.
 
-The stage displays a responsive video grid, a shared-screen presentation with participant thumbnails, or the whiteboard with a short video strip. Local camera video is mirrored; remote cameras and shared screens are not. Speaking rings use the participant's color. Captions appear on the corresponding video tile, with interim text lighter than final text; final bubbles linger for six seconds.
+Notices use one reserved row, so failures and recovery do not move the stage. It sits inside the header above 1240px and becomes the header's last row below that. A caption problem replaces the healthy status; a lost or just-restored room takes priority over the caption detail, while **Retry captions** stays available. Errors on the stage can be dismissed.
 
-Controls provide microphone, camera, screen sharing and whiteboard access. On/off, loading and disabled states remain explicit. At 980px and below, the stage and side panel stack. The normal side panel is bounded to 45vh; the active Muse panel moves above the stage and uses up to 75dvh. Header labels compress further at 640px and smaller widths.
+The stage displays a responsive video grid, a shared-screen presentation with participant thumbnails, or the whiteboard with a short video strip. Local camera video is mirrored; remote cameras and shared screens are not. Speaking rings use the participant's color. Captions appear on the corresponding video tile, with interim text lighter than final text; final bubbles linger for six seconds. While a screen or the whiteboard has the stage, the latest caption and its speaker appear on one line below it. Nothing is drawn over a shared screen except the presenter's name.
+
+Controls provide microphone, camera, screen sharing and whiteboard access. On/off, loading and disabled states remain explicit. At 980px and below, the stage and side panel stack. The side panel follows the stage at 75dvh, so scrolling to it leaves the call controls in view. A shared screen keeps a 16:9 frame above the participant strip and controls. At 640px and below, five to eight participants use two columns. Header labels compress further at 820px and smaller widths. Touch devices get targets of at least 44px for these controls.
 
 ### Room and Transcript
 
@@ -307,7 +310,7 @@ The board uses Excalidraw's light UI, a `#fafaf8` canvas, green controls and res
 
 Human users can draw, select, move, label and connect native elements. Agent tools can read objects, perform structured edits, import supported Mermaid flowcharts, undo/redo and capture the board. Mermaid imports add editable objects; modifying an earlier diagram uses object edits. Screen/board captures inspect the current view; a successful mutation alone does not verify its visual result.
 
-Image insertion, pasted files, external embeds, scene loading and theme switching are disabled. The menu retains image export, clear canvas and Help. Unsupported or oversized edits produce a visible board error and do not become accepted shared content. Board changes synchronize between connected peers and are replayed to late joiners; local viewport navigation remains personal.
+Image insertion, pasted files, external embeds, scene loading and theme switching are disabled. The menu retains image export, clear canvas and Help. Unsupported or oversized edits produce a visible board error and do not become accepted shared content. Board changes synchronize between connected peers and are replayed to late joiners; local viewport navigation remains personal. Opening the board frames existing content, up to 100% zoom.
 
 ## Muse
 

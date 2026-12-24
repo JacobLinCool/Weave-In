@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { MAX_CHAT_CHARACTERS, MAX_FILE_BYTES, MAX_PARTICIPANTS, normalizeChatText } from './protocol';
-import { Brand } from './brand';
+import { Brand, threadText } from './brand';
 import { formatBytes, type SharedFile } from './file-share';
 import { FileCard } from './file-card';
 import { Markdown } from './markdown';
@@ -37,6 +37,7 @@ import { MeetingTimer } from './meeting-timer';
 const CAPTION_LINGER_MS = 6_000;
 const CAPTION_MANUAL_RETRY_DELAY_MS = 5_000;
 const CAPTION_ANNOUNCEMENT_INTERVAL_MS = 1_000;
+const ROOM_RESTORED_MS = 8_000;
 
 export interface CaptionState {
   text: string;
@@ -122,10 +123,10 @@ export function VideoTile({
       <div className="video-tile">
         <video ref={video} autoPlay playsInline muted={local} hidden={hidden} />
         {hidden && <div className="video-tile__avatar" aria-hidden="true">{initial}</div>}
-        <div className="video-tile__shade" />
+        {!presentation && <div className="video-tile__shade" />}
         <CaptionBubble caption={caption} />
         <div className="video-tile__meta">
-          <span>{name}{local ? ' · You' : ''}{presentation ? ' · Presenting' : ''}</span>
+          <span>{name}{local && name !== 'You' ? ' · You' : ''}{presentation ? ' · Presenting' : ''}</span>
           {muted && !presentation && <MicOff size={14} aria-label="Microphone muted" />}
         </div>
       </div>
@@ -133,14 +134,38 @@ export function VideoTile({
   );
 }
 
-function CaptionBubble({ caption }: { caption: CaptionState | null }): ReactNode {
-  const [expiredAt, setExpiredAt] = useState<number | null>(null);
+/** Hides a final caption once it has lingered, including when its tile is remounted later. */
+function useCurrentCaption(caption: CaptionState | null): CaptionState | null {
+  const [, refresh] = useState(0);
   useEffect(() => {
     if (!caption?.final) return;
-    const timer = window.setTimeout(() => setExpiredAt(caption.at), CAPTION_LINGER_MS);
+    const remaining = caption.at + CAPTION_LINGER_MS - Date.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => refresh((count) => count + 1), remaining + 10);
     return () => window.clearTimeout(timer);
   }, [caption]);
-  if (!caption?.text || (caption.final && expiredAt === caption.at)) return null;
+  return isCaptionCurrent(caption) ? caption : null;
+}
+
+function isCaptionCurrent(caption: CaptionState | null): boolean {
+  return Boolean(caption?.text) && (!caption!.final || Date.now() - caption!.at < CAPTION_LINGER_MS);
+}
+
+/** The latest caption while a shared screen or the whiteboard leaves no room on the video tiles. */
+export function StageCaption({ captions }: { captions: Array<{ name: string; caption: CaptionState }> }): ReactNode {
+  const latest = captions.filter(({ caption }) => isCaptionCurrent(caption))
+    .sort((a, b) => b.caption.at - a.caption.at)[0];
+  const caption = useCurrentCaption(latest?.caption ?? null);
+  return <div className="stage-caption">
+    {latest && caption && <p className={caption.final ? '' : 'is-interim'} data-testid="stage-caption">
+      <strong>{latest.name}</strong> {caption.text}
+    </p>}
+  </div>;
+}
+
+function CaptionBubble({ caption: source }: { caption: CaptionState | null }): ReactNode {
+  const caption = useCurrentCaption(source);
+  if (!caption) return null;
   return (
     <p className={`tile-caption ${caption.final ? '' : 'is-interim'}`} data-testid="tile-caption">
       {caption.text}
@@ -203,7 +228,7 @@ export function RoomHeader({
   onToggleCaptions(): void;
   onRetryCaptions(): void;
   onOpenSettings(): void;
-  onCopy(): void;
+  onCopy(): Promise<boolean>;
   onLeave(): void;
 }): ReactNode {
   const [copied, setCopied] = useState(false);
@@ -234,10 +259,19 @@ export function RoomHeader({
     };
   }, []);
   const copy = (): void => {
-    onCopy();
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1_600);
+    void onCopy().then((succeeded) => {
+      if (!succeeded) return;
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1_600);
+    });
   };
+  const [showRestored, setShowRestored] = useState(false);
+  useEffect(() => {
+    setShowRestored(roomRestored);
+    if (!roomRestored) return;
+    const timer = window.setTimeout(() => setShowRestored(false), ROOM_RESTORED_MS);
+    return () => window.clearTimeout(timer);
+  }, [roomRestored]);
   return (
     <div className="room-top">
       <header className="room-header">
@@ -263,8 +297,30 @@ export function RoomHeader({
           <span className="visually-hidden" role="status">{detail ? `${label}. ${detail}` : label}</span>
           {startedAt !== null && <MeetingTimer startedAt={startedAt} />}
         </div>
-        <div className="room-header__spacer" />
-        <span className="people-count"><Users size={15} /> {people}/{MAX_PARTICIPANTS}</span>
+        <div className="room-notices">
+          <div className="room-notice room-connection-row">
+            <span className={`room-connection${reconnecting ? ' is-reconnecting' : showRestored ? ' is-restored' : ''}`} role="status">
+              {reconnecting ? 'Room connection interrupted. Reconnecting automatically.' :
+                showRestored ? 'Room connection restored.' : 'Room connected'}
+            </span>
+            <span className="room-connection__people">{people} of {MAX_PARTICIPANTS} people</span>
+          </div>
+          {detail && (
+            <div className="caption-problem room-notice">
+              <AlertCircle size={16} aria-hidden="true" />
+              <span id="caption-problem-detail" title={detail}>{detail}</span>
+              {problem?.code !== 'NO_MICROPHONE' && (
+                <button ref={retainCaptionFocus} type="button" onClick={() => {
+                  setConnectionSlow(false);
+                  setManualRetryAttempt(attempt => attempt + 1);
+                  captionToggle.current?.focus();
+                  onRetryCaptions();
+                }}>Retry captions</button>
+              )}
+            </div>
+          )}
+        </div>
+        <span className="people-count" role="img" aria-label={`${people} of ${MAX_PARTICIPANTS} people`}><Users size={16} aria-hidden="true" /> {people}/{MAX_PARTICIPANTS}</span>
         <button className="icon-button" type="button" onClick={onOpenSettings} aria-label="Settings" title="Settings">
           <Settings size={17} />
         </button>
@@ -274,27 +330,8 @@ export function RoomHeader({
         <button className="icon-button icon-button--danger icon-button--leave" type="button" onClick={onLeave} aria-label="Leave meeting">
           <PhoneOff size={17} /><span>Leave</span>
         </button>
+        <span className="visually-hidden" role="status">{copied ? 'Meeting link copied' : ''}</span>
       </header>
-      <div className="room-notices">
-        <div className={`room-connection room-notice${reconnecting ? ' is-reconnecting' : ''}`} role="status">
-          {reconnecting ? 'Room connection interrupted. Reconnecting automatically.' :
-            roomRestored ? 'Room connection restored.' : 'Room connected'}
-        </div>
-        {detail && (
-          <div className="caption-problem room-notice">
-            <AlertCircle size={16} aria-hidden="true" />
-            <span id="caption-problem-detail" title={detail}>{detail}</span>
-            {problem?.code !== 'NO_MICROPHONE' && (
-              <button ref={retainCaptionFocus} type="button" onClick={() => {
-                setConnectionSlow(false);
-                setManualRetryAttempt(attempt => attempt + 1);
-                captionToggle.current?.focus();
-                onRetryCaptions();
-              }}>Retry captions</button>
-            )}
-          </div>
-        )}
-      </div>
     </div>
   );
 }
@@ -317,7 +354,6 @@ export function PreviewControls({
         type="button"
         onClick={onToggleMic}
         aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
-        aria-pressed={!micEnabled}
       >
         {micEnabled ? <Mic size={18} /> : <MicOff size={18} />}
       </button>
@@ -326,7 +362,6 @@ export function PreviewControls({
         type="button"
         onClick={onToggleCamera}
         aria-label={cameraEnabled ? 'Turn camera off' : 'Turn camera on'}
-        aria-pressed={!cameraEnabled}
       >
         {cameraEnabled ? <Camera size={18} /> : <CameraOff size={18} />}
       </button>
@@ -357,17 +392,16 @@ export function MeetingControls({
 }): ReactNode {
   return (
     <nav className="meeting-controls" aria-label="Meeting controls">
-      <button className={`transport-button ${micEnabled ? '' : 'is-off'}`} type="button" onClick={onToggleMic} aria-pressed={!micEnabled}>
+      <button className={`transport-button ${micEnabled ? '' : 'is-off'}`} type="button" onClick={onToggleMic}>
         {micEnabled ? <Mic size={20} /> : <MicOff size={20} />}<span>{micEnabled ? 'Mute' : 'Unmute'}</span>
       </button>
-      <button className={`transport-button ${cameraEnabled ? '' : 'is-off'}`} type="button" onClick={onToggleCamera} aria-pressed={!cameraEnabled}>
+      <button className={`transport-button ${cameraEnabled ? '' : 'is-off'}`} type="button" onClick={onToggleCamera}>
         {cameraEnabled ? <Camera size={20} /> : <CameraOff size={20} />}<span>{cameraEnabled ? 'Camera off' : 'Camera on'}</span>
       </button>
       <button
         className={`transport-button ${sharingScreen ? 'is-active' : ''}`}
         type="button"
         onClick={onToggleScreen}
-        aria-pressed={sharingScreen}
         disabled={!canShareScreen}
         title={canShareScreen ? undefined : 'Screen sharing is not available in this browser.'}
       >
@@ -681,7 +715,7 @@ function ChatPanel({
             data-before-join={divider !== null && index < divider ? 'true' : undefined}
           >
             <header>
-              <strong style={{ color: message.color }}>
+              <strong style={{ color: threadText(message.color) }}>
                 {message.kind === 'text' && message.agent !== null
                   ? <><Bot size={12} aria-hidden="true" /> {message.agent === 'Omni' && message.name === 'Omni' ? 'Omni' : message.own ? 'Your agent' : `${message.name}'s agent`}</>
                   : message.own ? 'You' : message.name}
@@ -771,7 +805,7 @@ function TranscriptPanel({
           style={{ '--thread': line.color } as CSSProperties}
           data-before-join={divider !== null && index < divider ? 'true' : undefined}
         >
-          <header><strong style={{ color: line.color }}>{line.own ? 'You' : line.name}</strong><time dateTime={line.at}>{formatTime(line.at)}</time></header>
+          <header><strong style={{ color: threadText(line.color) }}>{line.own ? 'You' : line.name}</strong><time dateTime={line.at}>{formatTime(line.at)}</time></header>
           {line.agent && <span className="data-label">{line.agentRole === 'assistant' ? 'AI assistant' : 'To assistant'} · {line.playback}</span>}
           <p>{line.text}</p>
         </li>
@@ -779,7 +813,7 @@ function TranscriptPanel({
       {divider !== null && <JoinDivider at={joinedAt} position={divider} />}
       {live.map(([from, interim]) => (
         <li key={`live:${from}`} className="transcript-line is-interim">
-          <header><strong style={{ color: interim.color }}>{interim.name}</strong><span className="data-label">Live</span></header>
+          <header><strong style={{ color: threadText(interim.color) }}>{interim.name}</strong><span className="data-label">Live</span></header>
           <p>{interim.text}</p>
         </li>
       ))}
@@ -809,8 +843,11 @@ function JoinDivider({ at, position }: { at: string | null; position: number }):
   );
 }
 
-export function ErrorNotice({ message }: { message: string }): ReactNode {
-  return <div className="error-notice" role="alert"><AlertCircle size={16} /><span>{message}</span></div>;
+export function ErrorNotice({ message, onDismiss }: { message: string; onDismiss?: () => void }): ReactNode {
+  return <div className="error-notice" role="alert">
+    <AlertCircle size={18} aria-hidden="true" /><span>{message}</span>
+    {onDismiss && <button className="error-notice__dismiss" type="button" onClick={onDismiss} aria-label="Dismiss message"><X size={18} aria-hidden="true" /></button>}
+  </div>;
 }
 
 function useAutoScroll(dependencies: unknown[]): React.RefObject<HTMLOListElement | null> {

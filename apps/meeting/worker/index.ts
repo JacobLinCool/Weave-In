@@ -470,13 +470,13 @@ const NOT_FOUND_HTML = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
     <title>Page not found — Weave In</title>
-    <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#141A33;color:#F3EEE3;font-family:system-ui,sans-serif}main{max-width:32rem;padding:2rem}a{color:inherit}</style>
+    <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#141A33;color:#F3EEE3;font-family:system-ui,sans-serif}main{max-width:34rem;padding:2rem;line-height:1.6}h1{margin:0 0 1rem;font-size:2.25rem;font-weight:500;line-height:1.15}p{margin:0 0 1.5rem;color:#C9C4B8}code{color:#F3EEE3}nav{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:center}a{display:inline-flex;align-items:center;min-height:48px;color:inherit}a:first-child{padding:0 20px;border-radius:12px;background:#E9B44C;color:#1A1408;font-weight:600;text-decoration:none}a:focus-visible{outline:2px solid #E9B44C;outline-offset:4px}</style>
   </head>
   <body>
     <main>
       <h1>Page not found</h1>
       <p>This address is not part of Weave In. Meeting invitations open the homepage with a room code, such as <code>/?room=ABC123</code>.</p>
-      <p><a href="/">Go to the Weave In homepage</a> · <a href="/about">About Weave In</a></p>
+      <nav aria-label="Weave In pages"><a href="/">Go to the homepage</a><a href="/about">About Weave In</a></nav>
     </main>
   </body>
 </html>

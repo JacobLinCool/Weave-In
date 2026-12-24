@@ -76,7 +76,13 @@ async function captureViewport(page, row, state) {
       return { left, top, right, bottom, hit: el.contains(hit) };
     };
     const selector = '.caption-status, .room-connection, #caption-problem-detail, .caption-problem button, .meeting-controls, .side-panel__tabs, .side-panel__tabs button';
-    const controls = [...document.querySelectorAll(selector)].map(el => {
+    // One notice row: a caption problem replaces the healthy status, and a lost room replaces the caption detail.
+    const shown = el => { const { width, height } = el.getBoundingClientRect(); return width > 1 && height > 1; };
+    const room = document.querySelector('.room-connection:is(.is-reconnecting, .is-restored)');
+    const problem = document.querySelector('.caption-problem');
+    const noticeShown = room ? shown(room) && (!problem || shown(problem.querySelector('button') ?? problem)) :
+      problem ? shown(problem.querySelector('#caption-problem-detail')) : shown(document.querySelector('.room-connection'));
+    const controls = [...document.querySelectorAll(selector)].filter(shown).map(el => {
       const range = document.createRange();
       range.selectNodeContents(el);
       const box = bounds(el);
@@ -89,11 +95,11 @@ async function captureViewport(page, row, state) {
       };
     });
     const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-    const notices = [...document.querySelectorAll('.caption-problem, .room-connection')].map(bounds);
+    const notices = [...document.querySelectorAll('.caption-problem, .room-connection')].filter(shown).map(bounds);
     const stage = bounds(document.querySelector('.video-grid'));
     const tabs = bounds(document.querySelector('.side-panel__tabs'));
     return {
-      scrollY, width: innerWidth, height: innerHeight, stage, tabs, controls,
+      scrollY, width: innerWidth, height: innerHeight, stage, tabs, controls, noticeShown,
       overlaps: notices.some(notice => overlap(notice, stage) || overlap(notice, tabs)) ||
         (notices.length === 2 && overlap(notices[0], notices[1])),
     };
@@ -103,6 +109,7 @@ async function captureViewport(page, row, state) {
   if (viewportTabs ? expectViewportFixes : expectSetupRetryFixes) {
     assert.equal(snapshot.scrollY, 0, state);
     assert.equal(snapshot.overlaps, false, state);
+    assert.equal(snapshot.noticeShown, true, `${state}: the relevant notice is visible`);
     if (state !== 'translated-both-notices') {
       assert.equal(snapshot.stage.top, row.viewports.disabled.stage.top, state);
       assert.equal(snapshot.stage.bottom, row.viewports.disabled.stage.bottom, state);
@@ -436,6 +443,8 @@ async function journey(width, height) {
     await status(host.page).waitFor();
     await page.goto(host.page.url());
     const field = page.getByRole('textbox', { name: 'Display name' });
+    // The prerendered form has no invitation; wait for the app before typing.
+    await page.getByTestId('invite-note').waitFor();
     await field.waitFor();
     row.inviteFocus = await focused(page);
     await page.keyboard.type('Jun Test');
@@ -860,7 +869,9 @@ async function verifySetupRetries(guest, host, row) {
 try {
   const sizes = viewportTrace ? [[320, 700]] : [[1440, 900], [390, 844], [320, 700]];
   if (viewportTabs && !viewportTrace) sizes.push([375, 667]);
-  for (const [width, height] of sizes) await journey(width, height);
+  // Optional subset, so separate sizes can run side by side: VIEWPORT_WIDTHS=390,320
+  const widths = process.env.VIEWPORT_WIDTHS?.split(',').map(Number);
+  for (const [width, height] of sizes.filter(([width]) => !widths || widths.includes(width))) await journey(width, height);
 } finally {
   await browser.close();
   await writeFile(`${output}/results.json`, JSON.stringify({ mode, browser: browser.version(), results }, null, 2) + '\n');

@@ -503,7 +503,7 @@ async (page, origin = 'http://127.0.0.1:8788', options = {}) => {
     }
     await page.locator('.agent-panel--group.agent-panel--active').waitFor();
     await guest.locator('.agent-panel--group.agent-panel--active').waitFor();
-    await page.waitForFunction(() => { const card = document.querySelector('.agent-panel--group.agent-panel--active'); const button = card?.querySelector('.agent-group > .agent-action'); return card && button && getComputedStyle(card).boxShadow === 'none' && getComputedStyle(button).boxShadow !== 'none'; });
+    await page.waitForFunction(() => { const card = document.querySelector('.agent-panel--group.agent-panel--active'); const button = card?.querySelector('.agent-group .agent-action'); return card && button && getComputedStyle(card).boxShadow === 'none' && getComputedStyle(button).boxShadow !== 'none'; });
     await page.screenshot({ path: 'output/playwright/group-room-active.png' });
     await guest.getByRole('button', { name: 'Allow Omni to speak', exact: true }).waitFor();
     await page.waitForTimeout(2500);
@@ -515,7 +515,8 @@ async (page, origin = 'http://127.0.0.1:8788', options = {}) => {
     const omniLine = guest.getByTestId('transcript-list').locator('.transcript-line').filter({ hasText: 'Consider an alternative before deciding.' });
     if (!(await omniLine.innerText()).includes('Omni')) throw new Error('Public suggestion is missing Omni attribution');
     for (const p of [page, guest]) {
-      if (await p.evaluate(() => window.__agentTest.audible <= .01)) throw new Error('Approved Omni audio was not heard');
+      // The transcript can arrive just before the audio it describes.
+      await p.waitForFunction(() => window.__agentTest.audible > .01, null, { timeout: 5_000 }).catch(() => { throw new Error('Approved Omni audio was not heard'); });
       if (await p.evaluate(() => window.__agentTest.sends.some(x => x.channel === 'weave-in' && JSON.stringify(x.value).includes('SUPPRESSED PREPARATION')))) throw new Error('Silent Omni preparation leaked');
     }
     await guest.reload(); await guest.getByRole('button', { name: 'Join', exact: true }).click(); await personalReady(guest); await tab(guest, 'Transcript').click();

@@ -17,6 +17,11 @@ export function threadColor(index: number): { hex: string; rgb: string } {
   return entry ?? { hex: '#F4A27E', rgb: '244,162,126' };
 }
 
+/** Thread colours are tuned for fills; lift them for small names on raised indigo (WCAG AA). */
+export function threadText(color: string): string {
+  return `color-mix(in srgb, ${color} 72%, white)`;
+}
+
 export function threadStyle(index: number): CSSProperties {
   const color = threadColor(index);
   return { '--thread': color.hex, '--thread-rgb': color.rgb } as CSSProperties;

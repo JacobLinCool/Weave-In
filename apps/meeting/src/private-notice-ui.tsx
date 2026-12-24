@@ -17,6 +17,8 @@ function Evidence({ notice }: { notice: PrivateNotice }) {
   );
 }
 
+const NOTICE_STATUS: Record<PrivateNotice['status'], string> = { active: 'Active', dismissed: 'Dismissed', expired: 'Expired', replaced: 'Replaced' };
+
 export interface NoticeActions { onSpeak?: ((text: string) => Promise<void>) | undefined; onDiscuss?: ((text: string) => Promise<void>) | undefined }
 export function PrivateNoticeToast({ store, onHistory, ...actions }: { store: PrivateNotices; onHistory(): void } & NoticeActions) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -56,7 +58,7 @@ function TimedNotice({
       const box = element.getBoundingClientRect();
       const footer = stage.querySelector('.meeting-footer')?.getBoundingClientRect();
       let bottom = Math.min(footer?.top ?? bounds.bottom, window.innerHeight) - 12;
-      const obstacles = [...stage.querySelectorAll('.tile-caption, .error-notice')]
+      const obstacles = [...stage.querySelectorAll('.tile-caption, .stage-caption p, .error-notice')]
         .map((e) => e.getBoundingClientRect())
         .filter((r) => r.width && r.height && r.right > box.left && r.left < box.right)
         .sort((a, b) => b.bottom - a.bottom);
@@ -113,6 +115,7 @@ function TimedNotice({
         <button
           type="button"
           aria-label="Collapse reminder"
+          className="private-notice-link"
           onClick={() => {
             focusActiveTab();
             store.collapse(notice.id);
@@ -130,6 +133,7 @@ function TimedNotice({
       <div className="private-notice-actions">
         <button
           type="button"
+          className="private-notice-link"
           onClick={() => {
             store.markRead([notice.id]);
             onHistory();
@@ -140,6 +144,7 @@ function TimedNotice({
         </button>
         <button
           type="button"
+          className="private-notice-link"
           onClick={() => {
             focusActiveTab();
             store.collapse(notice.id);
@@ -188,13 +193,13 @@ export function PrivateNoticeHistory({ store, monitor, ...actions }: { store: Pr
             <time dateTime={new Date(notice.at).toISOString()}>
               {new Date(notice.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </time>
-            <span>{notice.status}</span>
+            <span>{NOTICE_STATUS[notice.status]}</span>
           </header>
           <p>{notice.text}</p>
           <Evidence notice={notice} />
           <ReminderActions notice={notice} {...actions} />
           {notice.status === 'active' && (
-            <button type="button" onClick={() => store.dismiss(notice.id)}>
+            <button type="button" className="private-notice-link" onClick={() => store.dismiss(notice.id)}>
               Dismiss
             </button>
           )}

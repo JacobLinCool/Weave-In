@@ -18,7 +18,7 @@ import {
   type Transcription,
   type TranscriptState,
 } from '@weave-in/transcribe';
-import { LoaderCircle } from 'lucide-react';
+import { Check, Link, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { threadColor, threadStyle } from './brand';
 import {
@@ -28,6 +28,7 @@ import {
   RoomHeader,
   SettingsDialog,
   SidePanel,
+  StageCaption,
   VideoTile,
   type CaptionAnnouncements,
   type CaptionState,
@@ -88,7 +89,10 @@ const MICROPHONE_UNAVAILABLE: TranscriptionView = {
   error: { code: 'NO_MICROPHONE', message: 'No microphone is available for captions. Rejoin to reconnect your microphone.' },
 };
 
-export function App(): ReactNode {
+/** Text entered in the prerendered form before this module replaced it. */
+export interface EarlyInput { displayName?: string | undefined; roomCode?: string | undefined }
+
+export function App({ early }: { early?: EarlyInput }): ReactNode {
   const personalChatRef = useRef<AgentLine[]>([]);
   const [agentRuntime, setAgentRuntime] = useState<AgentRuntime | null>(null);
   const agentRef = useRef<AgentRuntime | null>(null);
@@ -100,8 +104,8 @@ export function App(): ReactNode {
   const [privateNotices] = useState(() => new PrivateNotices());
   const [autoReminders] = useState(() => new AutoReminders(privateNotices));
   const [phase, setPhase] = useState<AppPhase>('lobby');
-  const [displayName, setDisplayName] = useState(readStoredDisplayName);
-  const [roomInput, setRoomInput] = useState(readRoomCodeFromUrl);
+  const [displayName, setDisplayName] = useState(() => early?.displayName || readStoredDisplayName());
+  const [roomInput, setRoomInput] = useState(() => readRoomCodeFromUrl() || normalizeRoomInput(early?.roomCode ?? ''));
   const [invitedRoom] = useState(readRoomCodeFromUrl);
   const [roomCode, setRoomCode] = useState('');
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -125,6 +129,7 @@ export function App(): ReactNode {
   const [roomRestored, setRoomRestored] = useState(false);
   const [captionPaused, setCaptionPaused] = useState(false);
   const [recoveryWarning, setRecoveryWarning] = useState(false);
+  const [recoveryWarningDismissed, setRecoveryWarningDismissed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const transcriptionRef = useRef<Transcription | null>(null);
@@ -153,6 +158,7 @@ export function App(): ReactNode {
   const seatsRef = useRef(new Map<string, number>());
   const nextSeatRef = useRef(1);
   const fileShareRef = useRef<FileShare | null>(null);
+  const fileErrorRef = useRef<string | null>(null);
   const logRef = useRef(new MeetingLog());
   const selfRef = useRef<PeerIdentity | null>(null);
   const roomCodeRef = useRef('');
@@ -840,16 +846,23 @@ export function App(): ReactNode {
     return { id: message.id, at: message.at };
   };
 
+  const showFileError = (message: string): void => {
+    fileErrorRef.current = message;
+    setError(message);
+  };
+
   const shareFiles = (picked: File[]): void => {
     const share = fileShareRef.current;
     if (!share || phaseRef.current !== 'room') return;
+    // A new attempt replaces the last file error, but not a connection warning.
+    setError((current) => current === fileErrorRef.current ? null : current);
     for (const file of picked) {
       if (file.size > MAX_FILE_BYTES) {
-        setError(`“${file.name}” is ${formatMegabytes(file.size)} MB. Files up to ${formatMegabytes(MAX_FILE_BYTES)} MB can be shared.`);
+        showFileError(`“${file.name}” is ${formatMegabytes(file.size)} MB. Files up to ${formatMegabytes(MAX_FILE_BYTES)} MB can be shared.`);
         continue;
       }
       if (file.size === 0) {
-        setError(`“${file.name}” is empty.`);
+        showFileError(`“${file.name}” is empty.`);
         continue;
       }
       const shared = share.share(file);
@@ -1159,7 +1172,11 @@ export function App(): ReactNode {
         panelTab={panelTab}
         reconnecting={reconnecting}
         roomRestored={roomRestored}
-        error={recoveryWarning ? 'History is kept in this page only. Browser storage is unavailable; refreshing may lose it.' : error}
+        error={recoveryWarning && !recoveryWarningDismissed ? 'History is kept in this page only. Browser storage is unavailable; refreshing may lose it.' : error}
+        onDismissError={() => {
+          if (recoveryWarning && !recoveryWarningDismissed) setRecoveryWarningDismissed(true);
+          else setError(null);
+        }}
         leaving={phase === 'leaving'}
         onToggleMic={toggleMic}
         onToggleCamera={toggleCamera}
@@ -1174,7 +1191,15 @@ export function App(): ReactNode {
           void applyTranscriptionSettings();
         }}
         onRetryCaptions={() => void applyTranscriptionSettings()}
-        onCopy={() => void navigator.clipboard.writeText(roomLink(roomCode))}
+        onCopy={async () => {
+          try {
+            await navigator.clipboard.writeText(roomLink(roomCode));
+            return true;
+          } catch {
+            setError('The link could not be copied. Copy this page’s address to invite others.');
+            return false;
+          }
+        }}
         onLeave={() => void leaveMeeting()}
       />
       {settingsDialog}
@@ -1196,7 +1221,7 @@ export function App(): ReactNode {
         setDisplayName(value);
         storeDisplayName(value);
       }}
-      onRoomCodeChange={(value) => setRoomInput(value.toUpperCase().slice(0, 6))}
+      onRoomCodeChange={(value) => setRoomInput(normalizeRoomInput(value))}
       onPreview={() => void prepareMedia().catch(() => setError('Camera and microphone access is required.'))}
       onToggleMic={toggleMic}
       onToggleCamera={toggleCamera}
@@ -1252,7 +1277,8 @@ function MeetingSurface(props: {
   onOpenSettings(): void;
   onToggleCaptions(): void;
   onRetryCaptions(): void;
-  onCopy(): void;
+  onCopy(): Promise<boolean>;
+  onDismissError(): void;
   onLeave(): void;
 }): ReactNode {
   const participants = Object.values(props.participants);
@@ -1286,6 +1312,13 @@ function MeetingSurface(props: {
       );
     }),
   ];
+  const stageCaption = props.captionsEnabled && <StageCaption captions={[
+    { id: SELF, name: 'You' },
+    ...participants.map((participant) => ({ id: participant.identity.peerId, name: participant.identity.name })),
+  ].flatMap(({ id, name }) => {
+    const caption = props.captions[id];
+    return caption ? [{ name, caption }] : [];
+  })} />;
   return (
     <main className="meeting-shell">
       <CaptionAnnouncer ref={props.captionAnnouncerRef} />
@@ -1307,18 +1340,20 @@ function MeetingSurface(props: {
       <div className="meeting-body">
         <section className="meeting-stage">
           {props.whiteboardOpen ? (
-            <><div id="meeting-whiteboard"><Whiteboard store={props.whiteboard} onApi={props.onWhiteboardApi} /></div><div className="whiteboard-video-strip">{tiles}</div></>
+            <><div id="meeting-whiteboard"><Whiteboard store={props.whiteboard} onApi={props.onWhiteboardApi} /></div>{stageCaption}<div className="whiteboard-video-strip">{tiles}</div></>
           ) : presentation ? (
             <div className="stage-presentation">
               <div className="stage-presentation__screen">
                 <VideoTile name={presentation.name} stream={presentation.stream} muted={false} cameraOff={false} local={presentation.local} presentation />
               </div>
+              {stageCaption}
               <div className="stage-presentation__strip">{tiles}</div>
             </div>
           ) : (
             <div className="video-grid" data-count={Math.min(tiles.length, 8)}>{tiles}</div>
           )}
-          {props.error && !props.reconnecting && <ErrorNotice message={props.error} />}
+          {participants.length === 0 && !props.whiteboardOpen && !presentation && !props.reconnecting && <InvitePrompt onCopy={props.onCopy} />}
+          {props.error && !props.reconnecting && <ErrorNotice message={props.error} onDismiss={props.onDismissError} />}
           <div className="meeting-footer">
             <MeetingControls
               whiteboardOpen={props.whiteboardOpen}
@@ -1357,6 +1392,16 @@ function MeetingSurface(props: {
   );
 }
 
+function InvitePrompt({ onCopy }: { onCopy(): Promise<boolean> }): ReactNode {
+  const [copied, setCopied] = useState(false);
+  return <div className="invite-prompt">
+    <p>You’re the only one here.</p>
+    <button type="button" className="secondary-button" onClick={() => void onCopy().then(setCopied)}>
+      {copied ? <Check size={17} aria-hidden="true" /> : <Link size={17} aria-hidden="true" />}{copied ? 'Invite link copied' : 'Copy invite link'}
+    </button>
+  </div>;
+}
+
 function findPresentation(
   localScreen: MediaStream | null,
   localName: string,
@@ -1384,6 +1429,10 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+
+function normalizeRoomInput(value: string): string {
+  return value.toUpperCase().slice(0, 6);
+}
 
 /** Reads `?room=CODE` from an invite link; anything malformed is ignored. */
 function readRoomCodeFromUrl(): string {

@@ -28,6 +28,11 @@ export function Whiteboard({ store, onApi }: { store: ExcalidrawStore; onApi(api
       api.updateScene({ elements: structuredClone(next), captureUpdate: CaptureUpdateAction.NEVER });
     };
     sync();
+    // Existing work may sit outside the default viewport; frame it when this participant opens the board.
+    const opening = requestAnimationFrame(() => {
+      const elements = api.getSceneElements();
+      if (elements.length) api.scrollToContent(elements, { fitToViewport: true, viewportZoomFactor: 0.7, maxZoom: 1, animate: false });
+    });
     // Peer messages arrive per element; render their bound text and shapes together.
     let frame = 0;
     const schedule = () => {
@@ -35,7 +40,7 @@ export function Whiteboard({ store, onApi }: { store: ExcalidrawStore; onApi(api
     };
     const unsubscribe = store.subscribe(schedule);
     const unsubscribeChange = api.onChange(() => { if (pending) schedule(); });
-    return () => { unsubscribe(); unsubscribeChange(); cancelAnimationFrame(frame); onApi(null); };
+    return () => { cancelAnimationFrame(opening); unsubscribe(); unsubscribeChange(); cancelAnimationFrame(frame); onApi(null); };
   }, [api, store, onApi]);
   return <section className="whiteboard" aria-label="Shared whiteboard">
     {error && <button className="whiteboard__error" role="alert" onClick={() => setError(null)}>{error} ×</button>}

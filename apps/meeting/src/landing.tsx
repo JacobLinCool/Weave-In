@@ -267,6 +267,7 @@ function RoomPanel(props: LandingProps): ReactNode {
       >
         <label className="field-label">Display name
           <input
+            name="displayName"
             value={props.displayName}
             maxLength={40}
             autoComplete="name"
