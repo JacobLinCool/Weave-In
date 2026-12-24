@@ -50,6 +50,8 @@ interface LandingProps {
   connecting: boolean;
   error: string | null;
   mediaBlocked?: boolean;
+  blockedAction?: 'create' | 'join' | null;
+  onContinueWithoutMicrophone?(): void;
   onDisplayNameChange(value: string): void;
   onRoomCodeChange(value: string): void;
   onPreview(): void;
@@ -229,6 +231,13 @@ function WhiteboardDemo(): ReactNode {
 }
 
 function RoomPanel(props: LandingProps): ReactNode {
+  const codeIncomplete = Boolean(props.error) && props.roomCode.length > 0 && props.roomCode.length < 6;
+  const problem = props.error && <>
+    <ErrorNotice message={props.error} />
+    {props.blockedAction && <button className="secondary-button secondary-button--wide continue-without" type="button" aria-disabled={props.connecting} onClick={() => { if (!props.connecting) props.onContinueWithoutMicrophone?.(); }}>
+      {props.blockedAction === 'create' ? 'Create' : 'Join'} without microphone
+    </button>}
+  </>;
   return (
     <aside id="start" className="room-panel" aria-labelledby="start-title">
       <div className="room-panel__selvedge" aria-hidden="true">
@@ -282,14 +291,14 @@ function RoomPanel(props: LandingProps): ReactNode {
         </label>
         {props.invitedRoom ? (
           <>
-            <p className="invite-note" data-testid="invite-note">You’re invited. Add your name, then join.</p>
+            {!props.error && <p className="invite-note" data-testid="invite-note">{props.displayName.trim() ? 'You’re invited. Join when you’re ready.' : 'You’re invited. Add your name, then join.'}</p>}
             <div className="join-row">
-              <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
+              <input className="code-input" name="roomCode" aria-invalid={codeIncomplete} aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
               <button className="primary-button primary-button--join" type="submit" aria-disabled={props.connecting}>
                 {props.connecting ? <LoaderCircle className="spinner" size={18} /> : null} Join <ArrowRight size={17} />
               </button>
             </div>
-            {props.error && <ErrorNotice message={props.error} />}
+            {problem}
             <div className="or-divider"><span>or start your own</span></div>
             <button className="secondary-button secondary-button--wide" type="submit" value="create" aria-disabled={props.connecting}>
               <Sparkles size={17} /> Create a room
@@ -302,14 +311,14 @@ function RoomPanel(props: LandingProps): ReactNode {
             </button>
             <div className="or-divider"><span>or join with a code</span></div>
             <div className="join-row">
-              <input className="code-input" name="roomCode" aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
+              <input className="code-input" name="roomCode" aria-invalid={codeIncomplete} aria-label="Room code" value={props.roomCode} placeholder="ABC123" inputMode="text" onChange={(event) => props.onRoomCodeChange(event.target.value)} />
               <button className="secondary-button" type="submit" aria-disabled={props.connecting}>Join <ArrowRight size={17} /></button>
             </div>
           </>
         )}
       </form>
       <div className="visually-hidden" role="status">{props.connecting ? 'Connecting to the room…' : ''}</div>
-      {props.error && !props.invitedRoom && <ErrorNotice message={props.error} />}
+      {!props.invitedRoom && problem}
     </aside>
   );
 }

@@ -31,7 +31,7 @@ export function Whiteboard({ store, onApi }: { store: ExcalidrawStore; onApi(api
     // Existing work may sit outside the default viewport; frame it when this participant opens the board.
     const opening = requestAnimationFrame(() => {
       const elements = api.getSceneElements();
-      if (elements.length) api.scrollToContent(elements, { fitToViewport: true, viewportZoomFactor: 0.7, maxZoom: 1, animate: false });
+      if (elements.length) api.scrollToContent(elements, { fitToViewport: true, viewportZoomFactor: window.innerWidth <= 600 ? 0.92 : 0.7, maxZoom: 1, animate: false });
     });
     // Peer messages arrive per element; render their bound text and shapes together.
     let frame = 0;

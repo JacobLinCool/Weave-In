@@ -20,7 +20,10 @@
 .agent-panel fieldset { min-width: 0; margin: 20px 0; padding: 0; border: 0; }
 .agent-panel legend { font-weight: 600; font-size: 16px; margin-bottom: 8px; }
 .agent-check { display: flex; align-items: start; gap: 8px; margin: 12px 0; font-size: 14px; }
-.agent-check input { margin-top: 5px; accent-color: #e9b44c; }
+.agent-check input { appearance: none; flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin: 1px 0 0; border: 1px solid var(--field-line); border-radius: 5px; background: var(--base); }
+.agent-check input:checked { border-color: var(--accent); background: var(--accent); }
+.agent-check input:checked::after { content: ''; width: 6px; height: 11px; margin-top: -3px; border: solid var(--accent-ink); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.agent-check input:disabled { opacity: .5; }
 .agent-warning, .agent-error { background: #232b52; border: 1px solid #e9b44c; border-radius: 8px; padding: 12px; font-size: 13px; }
 .agent-error { border-color: #ff806d; }
 .agent-panel details { margin: 16px 0; font-size: 13px; }
@@ -113,6 +116,7 @@
 .room-chat-panel:has(.agent-form) > .chat-panel,
 .personal-chat-panel:has(.agent-form) > .private-notice-history { display: none; }
 .room-chat-panel > .agent-panel--group:has(.agent-form) { flex: 1; max-height: none; margin: 0; padding: 20px; border: 0; border-radius: 0; background: var(--panel); box-shadow: none; }
+.agent-panel .agent-form > .agent-actions { position: sticky; bottom: 0; padding-block: 12px; border-top: 1px solid var(--line-soft); background: var(--panel); }
 .agent-panel .agent-form { border: 0; margin: 0; padding: 0; }
 
 .agent-dictation { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; color: var(--muted); font-size: 13px; }

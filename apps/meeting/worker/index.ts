@@ -474,7 +474,7 @@ const NOT_FOUND_HTML = `<!doctype html>
   </head>
   <body>
     <main>
-      <p class="brand"><svg viewBox="0 0 64 64" width="30" height="30" aria-hidden="true"><g fill="#F3EEE3"><path d="M10 12h44v8H10zM10 22h44v8H10zM10 32h44v8H10zM10 42h44v8H10z"/></g><path fill="#E0563F" d="M12 12h8v8h-8zM12 32h8v8h-8z"/><path fill="#E9B44C" d="M22 22h8v8h-8zM22 42h8v8h-8z"/><path fill="#5FC7A2" d="M32 12h8v8h-8zM32 32h8v8h-8z"/><path fill="#F4A27E" d="M42 22h8v8h-8zM42 42h8v8h-8z"/></svg>Weave In</p>
+      <p class="brand"><svg viewBox="0 0 64 64" width="30" height="30" aria-hidden="true"><path fill="#E0563F" d="M12 10h8v44h-8z"/><path fill="#E9B44C" d="M22 10h8v44h-8z"/><path fill="#5FC7A2" d="M32 10h8v44h-8z"/><path fill="#F4A27E" d="M42 10h8v44h-8z"/><path fill="#F3EEE3" d="M10 12h44v8H10zM10 22h44v8H10zM10 32h44v8H10zM10 42h44v8H10z"/><path fill="#E0563F" d="M12 12h8v8h-8zM12 32h8v8h-8z"/><path fill="#E9B44C" d="M22 22h8v8h-8zM22 42h8v8h-8z"/><path fill="#5FC7A2" d="M32 12h8v8h-8zM32 32h8v8h-8z"/><path fill="#F4A27E" d="M42 22h8v8h-8zM42 42h8v8h-8z"/></svg>Weave In</p>
       <h1>Page not found</h1>
       <p>Joining a meeting? Open the full invitation link again, or enter its six-character room code on the homepage.</p>
       <nav aria-label="Weave In pages"><a href="/">Go to the homepage</a><a href="/about">About Weave In</a></nav>

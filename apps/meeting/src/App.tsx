@@ -85,6 +85,7 @@ interface Presentation {
 const SELF = 'self';
 const DISPLAY_NAME_STORAGE_KEY = 'weave-in:display-name';
 const ROOM_QUERY_PARAM = 'room';
+const LISTEN_ONLY = 'You joined without a microphone or camera. Allow access in your browser, then leave and join again to use them.';
 const COPY_ERROR = 'The link could not be copied. Copy this page’s address to invite others.';
 const IDLE_TRANSCRIPTION: TranscriptionView = { status: 'idle', error: null };
 const MICROPHONE_UNAVAILABLE: TranscriptionView = {
@@ -136,6 +137,9 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
   const [error, setError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [mediaBlocked, setMediaBlocked] = useState(false);
+  /** What the visitor asked for when the microphone failed, so they can continue without one. */
+  const [blockedAction, setBlockedAction] = useState<'create' | 'join' | null>(null);
+  const listenOnlyRef = useRef(false);
 
   const transcriptionRef = useRef<Transcription | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -493,7 +497,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
         stream = await navigator.mediaDevices.getUserMedia({ audio });
       } catch (cause) {
         setMediaBlocked(true);
-        throw new Error(mediaErrorMessage(cause));
+        throw new MediaBlockedError(mediaErrorMessage(cause));
       }
     }
     setMediaBlocked(false);
@@ -598,7 +602,25 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localStream, phase]);
 
-  const enterRoom = useCallback(async (action: 'create' | 'join'): Promise<void> => {
+  /** Joins with an empty stream: this participant can watch, listen, chat and use the board. */
+  const startListenOnly = (): MediaStream => {
+    listenOnlyRef.current = true;
+    micRef.current = false; setMicEnabled(false);
+    cameraRef.current = false; setCameraEnabled(false);
+    const stream = new MediaStream();
+    localStreamRef.current = stream;
+    setLocalStream(stream);
+    return stream;
+  };
+  const endListenOnly = (): void => {
+    if (!listenOnlyRef.current) return;
+    listenOnlyRef.current = false;
+    releaseLocalMedia();
+    micRef.current = true; setMicEnabled(true);
+    cameraRef.current = true; setCameraEnabled(true);
+  };
+
+  const enterRoom = useCallback(async (action: 'create' | 'join', withoutMicrophone = false): Promise<void> => {
     if (phaseRef.current !== 'lobby') return;
     const name = normalizeDisplayName(displayName);
     if (!name) {
@@ -607,7 +629,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     }
     const code = action === 'create' ? createRoomCode() : roomInput.trim().toUpperCase();
     if (!ROOM_CODE_PATTERN.test(code)) {
-      setError('Room codes contain exactly six uppercase letters or numbers.');
+      setError('Enter all six characters of the room code.');
       return;
     }
     setError(null);
@@ -631,7 +653,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
         if (saved) privateNotices.restore(saved.notices); else privateNotices.clear();
       };
       if (roomCodeRef.current !== code) restoreSession();
-      const stream = await prepareMedia();
+      const stream = withoutMicrophone ? startListenOnly() : await prepareMedia();
+      setBlockedAction(null);
       const controller = new MeetingController([stream], {
         onAgentState: (state, serverNow) => { agentStateRef.current = { state, now: serverNow }; agentRef.current?.update(state, serverNow); },
         onConnected: (self, initialPeers, startedAt) => {
@@ -756,7 +779,10 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
       controllerRef.current = null;
       fileShareRef.current?.close();
       fileShareRef.current = null;
-      setError(cause instanceof Error ? cause.message : 'Unable to enter the room.');
+      endListenOnly();
+      setBlockedAction(cause instanceof MediaBlockedError ? action : null);
+      setError(cause instanceof MediaBlockedError ? `${cause.message} Or continue without it to listen and chat.` :
+        cause instanceof Error ? cause.message : 'Unable to enter the room.');
       phaseRef.current = 'lobby';
       setPhase('lobby');
     }
@@ -789,6 +815,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     setJoinedAt(null);
     setRoomStartedAt(null);
     releaseLocalMedia();
+    endListenOnly();
     participantsRef.current = {};
     seatsRef.current.clear();
     nextSeatRef.current = 1;
@@ -808,6 +835,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
 
   const toggleMic = (): void => {
     if (agentVoiceRef.current) return;
+    if (listenOnlyRef.current) { setError(LISTEN_ONLY); return; }
     const next = !micRef.current;
     micRef.current = next;
     for (const track of localStreamRef.current?.getAudioTracks() ?? []) track.enabled = next;
@@ -816,6 +844,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
   };
 
   const toggleCamera = (): void => {
+    if (listenOnlyRef.current) { setError(LISTEN_ONLY); return; }
     const next = !cameraRef.current;
     cameraRef.current = next;
     for (const track of localStreamRef.current?.getVideoTracks() ?? []) track.enabled = next;
@@ -1077,6 +1106,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     return () => { saveConversation(); runtime.close(); if (agentRef.current === runtime) agentRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
+  useEffect(() => { agentRuntime?.refreshDiscussion(); }, [agentRuntime, messages, transcript]);
   useEffect(() => { checkpointRef.current(); }, [messages, transcript, phase, roomStartedAt, joinedAt]);
   useEffect(() => {
     const unsubscribe = privateNotices.subscribe(() => checkpointRef.current());
@@ -1143,7 +1173,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     return (
       <>
       <MeetingSurface
-        groupPanel={agentRuntime ? <AgentPanel runtime={agentRuntime} mode="group" captionsLive={settings.captionsEnabled && !captionPaused && transcription.status === 'transcribing'} isHost={selfRef.current?.isHost ?? false} /> : null}
+        groupPanel={agentRuntime ? <AgentPanel runtime={agentRuntime} mode="group" micOn={micEnabled} captionsLive={settings.captionsEnabled && !captionPaused && transcription.status === 'transcribing'} isHost={selfRef.current?.isHost ?? false} /> : null}
         noticeActions={{
           onSpeak: async (text) => { if (!agentRuntime) throw new Error('Muse is reconnecting. Please try again.'); await agentRuntime.speakForMe(text); },
           onDiscuss: async (text) => { if (!agentRuntime) throw new Error('Muse is reconnecting. Please try again.'); await agentRuntime.discussReminder(text); setPanelTab('assistant'); },
@@ -1233,6 +1263,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
       }}
       onRoomCodeChange={(value) => setRoomInput(normalizeRoomInput(value))}
       mediaBlocked={mediaBlocked}
+      blockedAction={blockedAction}
+      onContinueWithoutMicrophone={() => { if (blockedAction) void enterRoom(blockedAction, true); }}
       onPreview={() => void prepareMedia().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : mediaErrorMessage(cause)))}
       onToggleMic={toggleMic}
       onToggleCamera={toggleCamera}
@@ -1438,9 +1470,11 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
 }
 
 
+class MediaBlockedError extends Error {}
+
 function mediaErrorMessage(cause: unknown): string {
   const name = cause instanceof Error || cause instanceof DOMException ? cause.name : '';
-  if (name === 'NotAllowedError') return 'Your browser is blocking the microphone. Allow it in the site settings beside the address bar, then try again. Once it is allowed, you can join muted.';
+  if (name === 'NotAllowedError') return 'Your browser is blocking the microphone. Allow it in the site settings beside the address bar, then try again.';
   if (name === 'NotFoundError') return 'No microphone was found. Connect one, then try again.';
   return 'The microphone could not start. Close other apps that use it, then try again.';
 }

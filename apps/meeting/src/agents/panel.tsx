@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUp, AudioLines, LoaderCircle, LockKeyhole, Mic, Plus, Settings, Square, Trash2, Volume2 } from 'lucide-react';
+import { ArrowLeft, ArrowUp, AudioLines, LoaderCircle, LockKeyhole, Mic, Plus, SlidersHorizontal, Square, Trash2, Volume2 } from 'lucide-react';
 import { parseAgentConfig, type AgentConfig, type AgentKind } from './contracts';
 import { AgentRuntime } from './runtime';
 import { defaultAgentConfig } from './config';
@@ -8,7 +8,7 @@ import { Markdown } from '../markdown';
 import { Dictation } from './dictation';
 import './style.css';
 
-export function AgentPanel({ runtime, isHost, mode = 'personal', captionsLive = true }: { runtime: AgentRuntime; isHost: boolean; captionsLive?: boolean; mode?: 'personal' | 'group' }): ReactNode {
+export function AgentPanel({ runtime, isHost, mode = 'personal', captionsLive = true, micOn = true }: { runtime: AgentRuntime; isHost: boolean; captionsLive?: boolean; micOn?: boolean; mode?: 'personal' | 'group' }): ReactNode {
   const view = useSyncExternalStore(runtime.subscribe, runtime.snapshot);
   const dictation = useMemo(() => new Dictation(runtime.ctx), [runtime]);
   const dictated = useSyncExternalStore(dictation.subscribe, dictation.snapshot);
@@ -70,7 +70,7 @@ export function AgentPanel({ runtime, isHost, mode = 'personal', captionsLive = 
   return <div ref={panel} className={`agent-panel${mode === 'personal' ? ' agent-panel--personal' : ` agent-panel--group${group?.phase === 'raised' && !view.room.approval ? ' agent-panel--active' : ''}`}`}>
     {(error || view.error || dictated.error) && <p className="agent-error" role="alert">{error ?? view.error ?? dictated.error}</p>}
     {!creating && !editing && mode !== 'personal' && <section className="agent-group" aria-label="Omni">
-      <header className="agent-actions"><h3>Omni</h3><div className="agent-group__tools">{group ? <><button className="agent-icon-button" aria-label="Omni settings" title="Omni settings" onClick={() => { setEditing(group.id); setCreating(null); }}><Settings size={20} /></button>{(isHost || group.owner === runtime.ctx.peerId) && <button className="agent-icon-button" aria-label="Remove Omni" title="Remove Omni" onClick={() => runtime.remove(group.id)}><Trash2 size={20} /></button>}</> : <button className="agent-action agent-add agent-icon-button" aria-label={addingGroup ? 'Adding Omni' : 'Add Omni'} title="Add Omni" disabled={addingGroup} onClick={() => {
+      <header className="agent-actions"><h3>Omni</h3><div className="agent-group__tools">{group ? <><button className="agent-icon-button" aria-label="Omni settings" title="Omni settings" onClick={() => { setEditing(group.id); setCreating(null); }}><SlidersHorizontal size={20} /></button>{(isHost || group.owner === runtime.ctx.peerId) && <button className="agent-icon-button" aria-label="Remove Omni" title="Remove Omni for everyone" onClick={() => runtime.remove(group.id)}><Trash2 size={20} /></button>}</> : <button className="agent-action agent-add agent-icon-button" aria-label={addingGroup ? 'Adding Omni' : 'Add Omni'} title="Add Omni" disabled={addingGroup} onClick={() => {
         setAddingGroup(true);
         run(async () => { try { await runtime.create(defaultAgentConfig('group')); } finally { setAddingGroup(false); } });
       }}><Plus size={18} aria-hidden="true" /></button>}</div></header>
@@ -82,7 +82,7 @@ export function AgentPanel({ runtime, isHost, mode = 'personal', captionsLive = 
           {group.phase === 'raised' && !view.room.approval && <button type="button" className="agent-action" onClick={() => runtime.approveGroup()}><Volume2 size={16} aria-hidden="true" /> Allow Omni to speak</button>}
           <button onClick={() => runtime.command({ type: 'agent-cancel', id: group.id })}><Square size={14} aria-hidden="true" /> Stop</button>
         </div>
-        {group.phase === 'raised' && !view.room.approval && <p className="agent-note">{captionsLive ? 'Or say “Omni, go ahead” / “Omni，請發言”.' : 'Voice approval needs captions, which are not running right now.'}</p>}
+        {group.phase === 'raised' && !view.room.approval && <p className="agent-note">{!micOn ? 'You are muted. Unmute to approve by voice.' : captionsLive ? 'Or say “Omni, go ahead” / “Omni，請發言”.' : 'Voice approval needs captions, which are not running right now.'}</p>}
       </>}
     </section>}
     {!creating && !editing && mode !== 'group' && !view.personal && <section className="agent-personal" aria-label="Muse">
@@ -91,7 +91,7 @@ export function AgentPanel({ runtime, isHost, mode = 'personal', captionsLive = 
     </section>}
     {creating && <AgentForm key={creating} initialConfig={defaultAgentConfig(creating)} onCancel={() => setCreating(null)} onSave={async (config) => { await runtime.create(config); setCreating(null); }} />}
     {!creating && !editing && mode !== 'group' && view.personal && <section className="agent-personal" aria-label="Muse">
-      <header className="agent-personal__heading"><div className="agent-actions"><div><h2>Muse</h2><p><LockKeyhole size={12} aria-hidden="true" /> Private conversation</p></div><button className="agent-icon-button" aria-label="Muse settings" title={liveSession ? 'End Live to change settings' : 'Muse settings'} disabled={dictating || liveSession} onClick={() => setEditing(view.personal!.id)}><Settings size={20} aria-hidden="true" /></button></div></header>
+      <header className="agent-personal__heading"><div className="agent-actions"><div><h2>Muse</h2><p><LockKeyhole size={12} aria-hidden="true" /> Private conversation</p></div><button className="agent-icon-button" aria-label="Muse settings" title={liveSession ? 'End Live to change settings' : 'Muse settings'} disabled={dictating || liveSession} onClick={() => setEditing(view.personal!.id)}><SlidersHorizontal size={20} aria-hidden="true" /></button></div></header>
       <div ref={conversation} className="agent-conversation" role="log" aria-label="Muse transcript" tabIndex={0} onScroll={(event) => {
         const node = event.currentTarget;
         followLatest.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;

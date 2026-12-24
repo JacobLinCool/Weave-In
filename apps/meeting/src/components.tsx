@@ -193,12 +193,13 @@ export function StageCaption({ captions, notice, grid = false }: {
   notice: string | null;
   grid?: boolean;
 }): ReactNode {
-  const latest = captions.filter(({ caption }) => isCaptionCurrent(caption))
-    .sort((a, b) => b.caption.at - a.caption.at)[0];
-  const caption = useCurrentCaption(latest?.caption ?? null);
+  const latest = [...captions].filter(({ caption }) => caption.text).sort((a, b) => b.caption.at - a.caption.at)[0];
+  const current = useCurrentCaption(latest?.caption ?? null);
+  // The line is reserved anyway: keep the last words, dimmed, until someone speaks again.
+  const caption = current ?? (notice ? null : latest?.caption);
   return <div className={`stage-caption${grid ? ' stage-caption--grid' : ''}`}>
     {latest && caption
-      ? <p className={caption.final ? '' : 'is-interim'} data-testid="stage-caption">
+      ? <p className={!current ? 'is-past' : caption.final ? '' : 'is-interim'} data-testid="stage-caption">
         <strong style={{ color: threadText(latest.color) }}>{latest.name}</strong> {caption.text}
       </p>
       // The header already announces this to assistive technology.
