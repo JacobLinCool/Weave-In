@@ -10,6 +10,7 @@ import {
   Captions,
   Check,
   Copy,
+  Headphones,
   Link,
   Maximize2,
   MessageSquare,
@@ -208,9 +209,11 @@ export function PresentationStage({ name, local, stream, caption }: { name: stri
 
 /** The latest caption on one line: whenever video tiles cannot show it, and always on phones.
  * Without speech it can carry a caption problem that a phone's header has no room to explain. */
-export function StageCaption({ captions, notice, grid = false }: {
+export function StageCaption({ captions, notice, hint = null, grid = false }: {
   captions: Array<{ name: string; color: string; caption: CaptionState }>;
   notice: string | null;
+  /** Neutral information shown until the first caption arrives. */
+  hint?: string | null;
   grid?: boolean;
 }): ReactNode {
   const latest = [...captions].filter(({ caption }) => caption.text).sort((a, b) => b.caption.at - a.caption.at)[0];
@@ -223,7 +226,8 @@ export function StageCaption({ captions, notice, grid = false }: {
         <strong style={{ color: threadText(latest.color) }}>{latest.name}</strong> {caption.text}
       </p>
       // The header already announces this to assistive technology.
-      : notice && <p className="stage-caption__notice" aria-hidden="true">{notice}</p>}
+      : notice ? <p className="stage-caption__notice" aria-hidden="true">{notice}</p>
+        : hint && <p className="stage-caption__hint">{hint}</p>}
   </div>;
 }
 
@@ -300,6 +304,7 @@ export function RoomHeader({
   transcription,
   captionsEnabled,
   captionPaused,
+  listenOnly,
   reconnecting,
   roomRestored,
   onToggleCaptions,
@@ -314,6 +319,7 @@ export function RoomHeader({
   transcription: TranscriptionView;
   captionsEnabled: boolean;
   captionPaused: boolean;
+  listenOnly: boolean;
   reconnecting: boolean;
   roomRestored: boolean;
   onToggleCaptions(): void;
@@ -326,10 +332,10 @@ export function RoomHeader({
   const title = useRef<HTMLHeadingElement>(null);
   const captionToggle = useRef<HTMLButtonElement>(null);
   useEffect(() => title.current?.focus(), []);
-  const label = !captionsEnabled ? 'Captions off' :
+  const label = listenOnly ? 'Listening only' : !captionsEnabled ? 'Captions off' :
     captionPaused ? 'Captions paused' : captionStatusLabel(transcription);
-  const problem = captionsEnabled && !captionPaused ? transcription.error : null;
-  const connecting = captionsEnabled && !captionPaused &&
+  const problem = captionsEnabled && !captionPaused && !listenOnly ? transcription.error : null;
+  const connecting = captionsEnabled && !captionPaused && !listenOnly &&
     (transcription.status === 'starting' || transcription.status === 'reconnecting');
   const [connectionSlow, setConnectionSlow] = useState(false);
   const [manualRetryAttempt, setManualRetryAttempt] = useState(0);
@@ -367,7 +373,11 @@ export function RoomHeader({
           <strong className="room-code">{roomCode}</strong>
         </h1>
         <div className="room-header__status">
-          <button
+          {/* Without a microphone there is nothing of this participant's to transcribe, so there is nothing to toggle. */}
+          {listenOnly ? <span className="caption-status is-listening" title="You joined without a microphone.">
+            <Headphones size={16} aria-hidden="true" />
+            <span>{label}</span>
+          </span> : <button
             ref={captionToggle}
             className={`caption-status is-${!captionsEnabled ? 'off' : captionPaused ? 'paused' : transcription.status}`}
             type="button"
@@ -378,7 +388,7 @@ export function RoomHeader({
           >
             <Captions size={16} aria-hidden="true" />
             <span>{label}</span>
-          </button>
+          </button>}
           <span id="caption-control-description" hidden>Transcribe your microphone and share the text with the room.</span>
           <span className="visually-hidden" role="status">{detail ? `${label}. ${detail}` : label}</span>
           <span className="visually-hidden" role="status">{connection}</span>
@@ -459,6 +469,7 @@ export function PreviewControls({
 }
 
 export function MeetingControls({
+  listenOnly,
   whiteboardOpen,
   onToggleWhiteboard,
   micEnabled,
@@ -469,6 +480,8 @@ export function MeetingControls({
   onToggleCamera,
   onToggleScreen,
 }: {
+  /** Joined without a microphone or camera: these buttons explain how to use them instead of toggling. */
+  listenOnly: boolean;
   whiteboardOpen: boolean;
   onToggleWhiteboard(): void;
   micEnabled: boolean;
@@ -481,11 +494,11 @@ export function MeetingControls({
 }): ReactNode {
   return (
     <nav className="meeting-controls" aria-label="Meeting controls">
-      <button className={`transport-button ${micEnabled ? '' : 'is-off'}`} type="button" onClick={onToggleMic}>
-        {micEnabled ? <Mic size={20} /> : <MicOff size={20} />}<span>{micEnabled ? 'Mute' : 'Unmute'}</span>
+      <button className={`transport-button ${micEnabled || listenOnly ? '' : 'is-off'}`} type="button" onClick={onToggleMic} aria-label={listenOnly ? 'No mic: how to use one' : undefined}>
+        {micEnabled ? <Mic size={20} /> : <MicOff size={20} />}<span>{listenOnly ? 'No mic' : micEnabled ? 'Mute' : 'Unmute'}</span>
       </button>
-      <button className={`transport-button ${cameraEnabled ? '' : 'is-off'}`} type="button" onClick={onToggleCamera}>
-        {cameraEnabled ? <Camera size={20} /> : <CameraOff size={20} />}<span>{cameraEnabled ? 'Camera off' : 'Camera on'}</span>
+      <button className={`transport-button ${cameraEnabled || listenOnly ? '' : 'is-off'}`} type="button" onClick={onToggleCamera} aria-label={listenOnly ? 'No camera: how to use one' : undefined}>
+        {cameraEnabled ? <Camera size={20} /> : <CameraOff size={20} />}<span>{listenOnly ? 'No camera' : cameraEnabled ? 'Camera off' : 'Camera on'}</span>
       </button>
       <button
         className={`transport-button ${sharingScreen ? 'is-active' : ''}`}

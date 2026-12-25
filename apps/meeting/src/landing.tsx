@@ -250,7 +250,7 @@ function RoomPanel(props: LandingProps): ReactNode {
         ) : (
           <button className={`preview-prompt ${props.mediaBlocked ? 'is-blocked' : ''}`} type="button" onClick={props.onPreview}>
             {props.mediaBlocked
-              ? <><MicOff size={22} aria-hidden="true" /><strong>Microphone unavailable</strong><span>Fix access, then select to try again.</span></>
+              ? <><MicOff size={22} aria-hidden="true" /><strong>Try the microphone again</strong><span>When it is allowed or connected.</span></>
               : <><Camera size={22} aria-hidden="true" /><strong>Start preview</strong><span>Allow camera and microphone access.</span></>}
           </button>
         )}

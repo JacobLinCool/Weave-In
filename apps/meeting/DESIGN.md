@@ -267,7 +267,7 @@ A full-width gold announcement strip above the navigation presents the team's ad
 
 Following sections use a heading-and-content split with thin rules and generous vertical space. Agent roles are open rows, the workflow is numbered, and the whiteboard example is an illustrative SVG payment flow. **Codex draws** and **You refine** are native buttons with `aria-pressed`; changing the selection updates the diagram, accessible description and caption.
 
-When the microphone is blocked or missing, the form explains why and offers **Join** or **Create without microphone**: that participant can watch, listen, chat and use the board, and appears without camera or captions.
+When the microphone is blocked or missing, the form explains why and offers **Join** or **Create without microphone**: that participant can watch, listen, chat and use the board, and appears without camera or captions. Their header says **Listening only**, in neutral colors, with the people count and timer in place; **No mic** and **No camera** explain how to use one. Before the first caption, the caption line says others' words appear when those people have captions on: the app does not know whether they do. Coral stays reserved for captions that were running or requested and failed.
 
 At 1080px and below, the hero and sections stack. The room form comes before the draft, and invited visitors see the form first. Text typed into the prerendered form, its focus and its selection survive the app taking over. At 720px and below, section navigation links hide while About and Settings remain, gutters and draft geometry shrink, and the hero title becomes `clamp(38px, 11vw, 56px)`. About is also available in the footer.
 

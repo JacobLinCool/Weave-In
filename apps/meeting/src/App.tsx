@@ -142,6 +142,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
   const [blockedAction, setBlockedAction] = useState<'create' | 'join' | null>(null);
   /** While in the room without a microphone: the microphone and camera choices to restore afterwards. */
   const listenOnlyRef = useRef<{ mic: boolean; camera: boolean } | null>(null);
+  const [listenOnly, setListenOnly] = useState(false);
 
   const transcriptionRef = useRef<Transcription | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -517,6 +518,8 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     if (phaseRef.current !== 'room' || generation !== restartGenerationRef.current || localStreamRef.current !== stream ||
         !settingsRef.current.captionsEnabled || agentVoiceRef.current ||
         transcriptionRef.current || captionRequestRef.current) return;
+    // Having no microphone by choice is not a caption failure.
+    if (listenOnlyRef.current) { setTranscription(IDLE_TRANSCRIPTION); return; }
     const microphone = stream.getAudioTracks()[0];
     if (!microphone || microphone.readyState === 'ended') {
       setTranscription(MICROPHONE_UNAVAILABLE);
@@ -609,6 +612,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
   const startListenOnly = (): MediaStream => {
     releaseLocalMedia();
     listenOnlyRef.current = { mic: micRef.current, camera: cameraRef.current };
+    setListenOnly(true);
     micRef.current = false; setMicEnabled(false);
     cameraRef.current = false; setCameraEnabled(false);
     const stream = new MediaStream();
@@ -620,6 +624,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
     const previous = listenOnlyRef.current;
     if (!previous) return;
     listenOnlyRef.current = null;
+    setListenOnly(false);
     releaseLocalMedia();
     micRef.current = previous.mic; setMicEnabled(previous.mic);
     cameraRef.current = previous.camera; setCameraEnabled(previous.camera);
@@ -1201,6 +1206,7 @@ export function App({ early }: { early?: EarlyInput }): ReactNode {
         captionAnnouncerRef={captionAnnouncerRef}
         captionsEnabled={settings.captionsEnabled}
         captionPaused={captionPaused}
+        listenOnly={listenOnly}
         transcription={transcription}
         messages={messages}
         files={files}
@@ -1306,6 +1312,7 @@ function MeetingSurface(props: {
   captionAnnouncerRef: React.RefObject<CaptionAnnouncements | null>;
   captionsEnabled: boolean;
   captionPaused: boolean;
+  listenOnly: boolean;
   transcription: TranscriptionView;
   messages: ChatMessage[];
   files: Record<string, SharedFile>;
@@ -1368,6 +1375,7 @@ function MeetingSurface(props: {
   ];
   // Not tied to this participant's own caption setting: it also carries everyone else's speech.
   const stageCaption = <StageCaption grid={!props.whiteboardOpen && !presentation}
+    hint={props.listenOnly && !props.reconnecting ? 'You are listening only. When others have captions on, their words appear here.' : null}
     notice={props.captionsEnabled && !props.captionPaused && !props.reconnecting ? props.transcription.error?.message ?? null : null}
     captions={[
       { id: SELF, name: 'You', seat: 0 },
@@ -1386,6 +1394,7 @@ function MeetingSurface(props: {
         transcription={props.transcription}
         captionsEnabled={props.captionsEnabled}
         captionPaused={props.captionPaused}
+        listenOnly={props.listenOnly}
         reconnecting={props.reconnecting}
         roomRestored={props.roomRestored}
         onToggleCaptions={props.onToggleCaptions}
@@ -1413,6 +1422,7 @@ function MeetingSurface(props: {
             <MeetingControls
               whiteboardOpen={props.whiteboardOpen}
               onToggleWhiteboard={props.onToggleWhiteboard}
+              listenOnly={props.listenOnly}
               micEnabled={props.micEnabled}
               cameraEnabled={props.cameraEnabled}
               sharingScreen={Boolean(props.screenStream)}
@@ -1482,7 +1492,7 @@ class MediaBlockedError extends Error {}
 
 function mediaErrorMessage(cause: unknown): string {
   const name = cause instanceof Error || cause instanceof DOMException ? cause.name : '';
-  if (name === 'NotAllowedError') return 'Your browser is blocking the microphone. Allow it in the site settings beside the address bar, then try again.';
+  if (name === 'NotAllowedError') return 'Microphone access is blocked. Allow it for this site in your browser settings, then try again.';
   if (name === 'NotFoundError') return 'No microphone was found. Connect one, then try again.';
   return 'The microphone could not start. Close other apps that use it, then try again.';
 }
