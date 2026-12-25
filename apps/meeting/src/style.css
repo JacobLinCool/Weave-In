@@ -182,7 +182,9 @@ span.caption-status { cursor: default; }
   .room-connection:is(.is-reconnecting, .is-restored) + .room-connection__people { display: none; }
   .caption-problem > :not(button) { display: none; }
   .room-notices:has(.caption-problem button) { min-width: max-content; }
-  .room-header__status:has(.caption-problem, .room-connection.is-reconnecting, .is-restored) .meeting-timer { display: none; }
+  .room-header__status:has(.caption-problem button, .room-connection.is-reconnecting, .is-restored) .meeting-timer { display: none; }
+  /* Without a Retry button to make room for, people and time stay. */
+  .room-notices:has(.caption-problem:not(:has(button))):not(:has(.is-restored)) .room-connection-row { display: flex; }
   .room-header__status:is(:has(.room-connection.is-reconnecting), :has(.is-restored):has(.caption-problem)) .caption-status { min-width: 44px; padding: 4px 12px; }
   .room-header__status:is(:has(.room-connection.is-reconnecting), :has(.is-restored):has(.caption-problem)) .caption-status > span { display: none; }
   .room-notice { font-size: 12px; line-height: 14px; }
