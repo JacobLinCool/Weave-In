@@ -265,8 +265,7 @@ span.caption-status { cursor: default; }
 
 .side-panel { width: clamp(360px, 34vw, 560px); flex: 0 0 clamp(360px, 34vw, 560px); min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
 .side-panel__tabs { flex: none; display: flex; border-bottom: 1px solid var(--line-soft); }
-/* Tabs share the width by content, so a count never breaks a label in two. */
-.side-panel__tabs button { flex: 1 1 auto; min-width: 0; min-height: 46px; padding-inline: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.side-panel__tabs button { flex: 1; min-width: 0; min-height: 46px; padding-inline: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
 .side-panel__tabs button.is-active { color: var(--ink); border-bottom-color: var(--accent); }
 .side-panel__tabs button:focus-visible, .side-panel__content:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .side-panel__tabs button > span { min-width: 0; overflow-wrap: anywhere; }
@@ -729,6 +728,10 @@ span.caption-status { cursor: default; }
   .video-grid .tile-caption { display: none; }
   .stage-caption + .meeting-footer { margin-top: 4px; }
   .side-panel { height: max(calc(100dvh - 217px), 340px); }
+}
+@media (max-width: 1160px) {
+  /* In a narrow panel, share the width by content so a count never breaks a label in two. */
+  .side-panel__tabs button { flex: 1 1 auto; }
 }
 @media (min-width: 981px) and (max-width: 1160px) {
   .side-panel__tabs button > svg { display: none; }

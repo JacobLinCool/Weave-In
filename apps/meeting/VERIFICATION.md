@@ -33,6 +33,12 @@ Checked locally at `d9ca55c` with headless Chromium, invented people and content
 - One-off checks covered joining without a microphone from the other participant's side, restored mute and camera choices afterwards, resuming refused playback, captions in full screen, Muse's composer at 375×553, and text or requests entered before the app loads.
 - Not covered: Safari, Firefox, physical phones, microphones and speakers, real AI providers and TURN. Refused playback was simulated in Chromium, so Safari's behaviour for someone without a microphone still needs a device check.
 
+### Listening without a microphone — 2026-12-25
+
+Two invented participants in one headless Chromium over loopback, with simulated captions. Checked at 390×844, 320×700, 1440×900 and 1000×700: a listener receives audio, video, captions and transcript and sees **Listening only**, the people count and the timer. Ordinary mute, a failed caption service (still coral, with Retry), a microphone lost during the meeting, restored mute and camera choices, and refused playback were checked separately. `verify-captions-browser.mjs` and `verify-agents-browser.js` passed on this change; see the pull request for revisions.
+
+Not covered: iPhone, Safari or any physical device; TURN across networks; a browser's real refusal to play sound (it was simulated); full screen on iPhone, which uses the native player and so has no caption line. The app cannot tell a listener whether another person's captions are on or failing.
+
 ## Search indexing fix (GSC-20261023) — 2026-10-23
 
 **Defects found on production `61682e8`.** Any unknown path, e.g. `/seo-audit-nonexistent-20261023`, returned HTTP 200 with the app shell: `<meta name="robots" content="index, follow">` and a canonical URL pointing at `/`, contradicted only by an `X-Robots-Tag: noindex, follow` header (soft-404 risk). Root cause: `not_found_handling: single-page-application` plus the Worker passing every asset response through. The raw HTML of `/` and `/about` had a title, description and canonical URL but an empty `#root`, with no `h1` or body text. How Google rendered these pages was not checked, so this record does not claim Google could not read them.
