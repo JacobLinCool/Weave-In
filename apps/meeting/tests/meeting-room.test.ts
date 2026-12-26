@@ -107,6 +107,8 @@ describe('MeetingRoom Durable Object', () => {
     expect(response.headers.get('Permissions-Policy')).toContain('display-capture=(self)');
     const policy = response.headers.get('Content-Security-Policy');
     expect(policy).toContain("script-src 'self'");
+    // Before the app has loaded, the landing form must never put names or room codes in the URL.
+    expect(policy).toContain("form-action 'none'");
     expect(policy).toContain("img-src 'self' data: blob:");
     expect(policy).toContain("object-src 'none'");
     expect(policy).not.toContain("'unsafe-eval'");
