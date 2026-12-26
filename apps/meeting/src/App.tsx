@@ -1,7 +1,7 @@
 import { requestTranscriptionToken, type IssuedToken } from './transcription-token';
 import { observeVoiceActivity } from './voice-activity';
 import { AgentRuntime } from './agents/runtime';
-import { AgentPanel } from './agents/panel';
+import { AgentPanel, OmniWaiting } from './agents/panel';
 import type { AgentRoomState, AgentLine } from './agents/contracts';
 import { captureWhiteboard } from './whiteboard-capture';
 import { editExcalidrawWhiteboard } from './whiteboard-webmcp';
@@ -23,11 +23,14 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { threadColor, threadStyle } from './brand';
 import {
   ErrorNotice,
+  InvitePrompt,
   CaptionAnnouncer,
   MeetingControls,
   RoomHeader,
   SettingsDialog,
   SidePanel,
+  PresentationStage,
+  StageCaption,
   VideoTile,
   type CaptionAnnouncements,
   type CaptionState,
@@ -82,13 +85,19 @@ interface Presentation {
 const SELF = 'self';
 const DISPLAY_NAME_STORAGE_KEY = 'weave-in:display-name';
 const ROOM_QUERY_PARAM = 'room';
+const CODE_ERROR = 'Enter all six characters of the room code.';
+const LISTEN_ONLY = 'You joined without a microphone or camera. Allow access in your browser, then leave and join again to use them.';
+const COPY_ERROR = 'The link could not be copied. Copy this page’s address to invite others.';
 const IDLE_TRANSCRIPTION: TranscriptionView = { status: 'idle', error: null };
 const MICROPHONE_UNAVAILABLE: TranscriptionView = {
   status: 'error',
   error: { code: 'NO_MICROPHONE', message: 'No microphone is available for captions. Rejoin to reconnect your microphone.' },
 };
 
-export function App(): ReactNode {
+/** Text entered in the prerendered form before this module replaced it. */
+export interface EarlyInput { displayName?: string | undefined; roomCode?: string | undefined }
+
+export function App({ early }: { early?: EarlyInput }): ReactNode {
   const personalChatRef = useRef<AgentLine[]>([]);
   const [agentRuntime, setAgentRuntime] = useState<AgentRuntime | null>(null);
   const agentRef = useRef<AgentRuntime | null>(null);
@@ -100,8 +109,8 @@ export function App(): ReactNode {
   const [privateNotices] = useState(() => new PrivateNotices());
   const [autoReminders] = useState(() => new AutoReminders(privateNotices));
   const [phase, setPhase] = useState<AppPhase>('lobby');
-  const [displayName, setDisplayName] = useState(readStoredDisplayName);
-  const [roomInput, setRoomInput] = useState(readRoomCodeFromUrl);
+  const [displayName, setDisplayName] = useState(() => early?.displayName || readStoredDisplayName());
+  const [roomInput, setRoomInput] = useState(() => readRoomCodeFromUrl() || normalizeRoomInput(early?.roomCode ?? ''));
   const [invitedRoom] = useState(readRoomCodeFromUrl);
   const [roomCode, setRoomCode] = useState('');
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -125,7 +134,15 @@ export function App(): ReactNode {
   const [roomRestored, setRoomRestored] = useState(false);
   const [captionPaused, setCaptionPaused] = useState(false);
   const [recoveryWarning, setRecoveryWarning] = useState(false);
+  const [recoveryWarningDismissed, setRecoveryWarningDismissed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [mediaBlocked, setMediaBlocked] = useState(false);
+  /** What the visitor asked for when the microphone failed, so they can continue without one. */
+  const [blockedAction, setBlockedAction] = useState<'create' | 'join' | null>(null);
+  /** While in the room without a microphone: the microphone and camera choices to restore afterwards. */
+  const listenOnlyRef = useRef<{ mic: boolean; camera: boolean } | null>(null);
+  const [listenOnly, setListenOnly] = useState(false);
 
   const transcriptionRef = useRef<Transcription | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -479,8 +496,15 @@ export function App(): ReactNode {
         video: { width: { ideal: 1280 }, height: { ideal: 720 } },
       });
     } catch {
-      stream = await navigator.mediaDevices.getUserMedia({ audio });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio });
+      } catch (cause) {
+        setMediaBlocked(true);
+        throw new MediaBlockedError(mediaErrorMessage(cause));
+      }
     }
+    setMediaBlocked(false);
+    setBlockedAction(null);
     for (const track of stream.getAudioTracks()) track.enabled = micRef.current;
     for (const track of stream.getVideoTracks()) track.enabled = cameraRef.current;
     localStreamRef.current = stream;
@@ -494,6 +518,8 @@ export function App(): ReactNode {
     if (phaseRef.current !== 'room' || generation !== restartGenerationRef.current || localStreamRef.current !== stream ||
         !settingsRef.current.captionsEnabled || agentVoiceRef.current ||
         transcriptionRef.current || captionRequestRef.current) return;
+    // Having no microphone by choice is not a caption failure.
+    if (listenOnlyRef.current) { setTranscription(IDLE_TRANSCRIPTION); return; }
     const microphone = stream.getAudioTracks()[0];
     if (!microphone || microphone.readyState === 'ended') {
       setTranscription(MICROPHONE_UNAVAILABLE);
@@ -582,7 +608,29 @@ export function App(): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localStream, phase]);
 
-  const enterRoom = useCallback(async (action: 'create' | 'join'): Promise<void> => {
+  /** Joins with an empty stream: this participant can watch, listen, chat and use the board. */
+  const startListenOnly = (): MediaStream => {
+    releaseLocalMedia();
+    listenOnlyRef.current = { mic: micRef.current, camera: cameraRef.current };
+    setListenOnly(true);
+    micRef.current = false; setMicEnabled(false);
+    cameraRef.current = false; setCameraEnabled(false);
+    const stream = new MediaStream();
+    localStreamRef.current = stream;
+    setLocalStream(stream);
+    return stream;
+  };
+  const endListenOnly = (): void => {
+    const previous = listenOnlyRef.current;
+    if (!previous) return;
+    listenOnlyRef.current = null;
+    setListenOnly(false);
+    releaseLocalMedia();
+    micRef.current = previous.mic; setMicEnabled(previous.mic);
+    cameraRef.current = previous.camera; setCameraEnabled(previous.camera);
+  };
+
+  const enterRoom = useCallback(async (action: 'create' | 'join', withoutMicrophone = false): Promise<void> => {
     if (phaseRef.current !== 'lobby') return;
     const name = normalizeDisplayName(displayName);
     if (!name) {
@@ -591,10 +639,13 @@ export function App(): ReactNode {
     }
     const code = action === 'create' ? createRoomCode() : roomInput.trim().toUpperCase();
     if (!ROOM_CODE_PATTERN.test(code)) {
-      setError('Room codes contain exactly six uppercase letters or numbers.');
+      setBlockedAction(null);
+      setError(CODE_ERROR);
       return;
     }
     setError(null);
+    setFileError(null);
+    setRecoveryWarningDismissed(false);
     whiteboard.reset();
     phaseRef.current = 'connecting';
     setPhase('connecting');
@@ -613,7 +664,8 @@ export function App(): ReactNode {
         if (saved) privateNotices.restore(saved.notices); else privateNotices.clear();
       };
       if (roomCodeRef.current !== code) restoreSession();
-      const stream = await prepareMedia();
+      const stream = withoutMicrophone ? startListenOnly() : await prepareMedia();
+      setBlockedAction(null);
       const controller = new MeetingController([stream], {
         onAgentState: (state, serverNow) => { agentStateRef.current = { state, now: serverNow }; agentRef.current?.update(state, serverNow); },
         onConnected: (self, initialPeers, startedAt) => {
@@ -738,9 +790,10 @@ export function App(): ReactNode {
       controllerRef.current = null;
       fileShareRef.current?.close();
       fileShareRef.current = null;
-      setError(cause instanceof Error && cause.name === 'NotAllowedError'
-        ? 'Allow microphone access in your browser, then try joining again.'
-        : cause instanceof Error ? cause.message : 'Unable to enter the room.');
+      endListenOnly();
+      setBlockedAction(cause instanceof MediaBlockedError ? action : null);
+      setError(cause instanceof MediaBlockedError ? `${cause.message} Or continue without it to listen and chat.` :
+        cause instanceof Error ? cause.message : 'Unable to enter the room.');
       phaseRef.current = 'lobby';
       setPhase('lobby');
     }
@@ -773,6 +826,7 @@ export function App(): ReactNode {
     setJoinedAt(null);
     setRoomStartedAt(null);
     releaseLocalMedia();
+    endListenOnly();
     participantsRef.current = {};
     seatsRef.current.clear();
     nextSeatRef.current = 1;
@@ -792,6 +846,7 @@ export function App(): ReactNode {
 
   const toggleMic = (): void => {
     if (agentVoiceRef.current) return;
+    if (listenOnlyRef.current) { setError(LISTEN_ONLY); return; }
     const next = !micRef.current;
     micRef.current = next;
     for (const track of localStreamRef.current?.getAudioTracks() ?? []) track.enabled = next;
@@ -800,6 +855,7 @@ export function App(): ReactNode {
   };
 
   const toggleCamera = (): void => {
+    if (listenOnlyRef.current) { setError(LISTEN_ONLY); return; }
     const next = !cameraRef.current;
     cameraRef.current = next;
     for (const track of localStreamRef.current?.getVideoTracks() ?? []) track.enabled = next;
@@ -843,13 +899,14 @@ export function App(): ReactNode {
   const shareFiles = (picked: File[]): void => {
     const share = fileShareRef.current;
     if (!share || phaseRef.current !== 'room') return;
+    setFileError(null);
     for (const file of picked) {
       if (file.size > MAX_FILE_BYTES) {
-        setError(`“${file.name}” is ${formatMegabytes(file.size)} MB. Files up to ${formatMegabytes(MAX_FILE_BYTES)} MB can be shared.`);
+        setFileError(`“${file.name}” is ${formatMegabytes(file.size)} MB. Choose a file up to ${formatMegabytes(MAX_FILE_BYTES)} MB.`);
         continue;
       }
       if (file.size === 0) {
-        setError(`“${file.name}” is empty.`);
+        setFileError(`“${file.name}” is empty. Choose another file.`);
         continue;
       }
       const shared = share.share(file);
@@ -1060,6 +1117,7 @@ export function App(): ReactNode {
     return () => { saveConversation(); runtime.close(); if (agentRef.current === runtime) agentRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
+  useEffect(() => { agentRuntime?.refreshDiscussion(); }, [agentRuntime, messages, transcript]);
   useEffect(() => { checkpointRef.current(); }, [messages, transcript, phase, roomStartedAt, joinedAt]);
   useEffect(() => {
     const unsubscribe = privateNotices.subscribe(() => checkpointRef.current());
@@ -1126,7 +1184,8 @@ export function App(): ReactNode {
     return (
       <>
       <MeetingSurface
-        groupPanel={agentRuntime ? <AgentPanel runtime={agentRuntime} mode="group" isHost={selfRef.current?.isHost ?? false} /> : null}
+        groupPanel={agentRuntime ? <AgentPanel runtime={agentRuntime} mode="group" voiceApproval={captionPaused || !localStream?.getAudioTracks().length ? 'unavailable' : !micEnabled ? 'muted' :
+          settings.captionsEnabled && transcription.status === 'transcribing' ? 'ready' : 'captions'} isHost={selfRef.current?.isHost ?? false} /> : null}
         noticeActions={{
           onSpeak: async (text) => { if (!agentRuntime) throw new Error('Muse is reconnecting. Please try again.'); await agentRuntime.speakForMe(text); },
           onDiscuss: async (text) => { if (!agentRuntime) throw new Error('Muse is reconnecting. Please try again.'); await agentRuntime.discussReminder(text); setPanelTab('assistant'); },
@@ -1147,6 +1206,7 @@ export function App(): ReactNode {
         captionAnnouncerRef={captionAnnouncerRef}
         captionsEnabled={settings.captionsEnabled}
         captionPaused={captionPaused}
+        listenOnly={listenOnly}
         transcription={transcription}
         messages={messages}
         files={files}
@@ -1159,7 +1219,16 @@ export function App(): ReactNode {
         panelTab={panelTab}
         reconnecting={reconnecting}
         roomRestored={roomRestored}
-        error={recoveryWarning ? 'History is kept in this page only. Browser storage is unavailable; refreshing may lose it.' : error}
+        error={recoveryWarning && !recoveryWarningDismissed ? 'History is kept in this page only. Browser storage is unavailable; refreshing may lose it.' : error}
+        fileError={fileError}
+        onDismissFileError={() => setFileError(null)}
+        roomIndicator={agentRuntime ? <OmniWaiting runtime={agentRuntime} /> : null}
+        onDismissError={() => {
+          // The dismissed button is about to unmount; keep keyboard users on the stage.
+          document.querySelector<HTMLButtonElement>('.meeting-controls button')?.focus();
+          if (recoveryWarning && !recoveryWarningDismissed) setRecoveryWarningDismissed(true);
+          else setError(null);
+        }}
         leaving={phase === 'leaving'}
         onToggleMic={toggleMic}
         onToggleCamera={toggleCamera}
@@ -1174,7 +1243,16 @@ export function App(): ReactNode {
           void applyTranscriptionSettings();
         }}
         onRetryCaptions={() => void applyTranscriptionSettings()}
-        onCopy={() => void navigator.clipboard.writeText(roomLink(roomCode))}
+        onCopy={async () => {
+          try {
+            await navigator.clipboard.writeText(roomLink(roomCode));
+            setError((current) => current === COPY_ERROR ? null : current);
+            return true;
+          } catch {
+            setError(COPY_ERROR);
+            return false;
+          }
+        }}
         onLeave={() => void leaveMeeting()}
       />
       {settingsDialog}
@@ -1196,8 +1274,12 @@ export function App(): ReactNode {
         setDisplayName(value);
         storeDisplayName(value);
       }}
-      onRoomCodeChange={(value) => setRoomInput(value.toUpperCase().slice(0, 6))}
-      onPreview={() => void prepareMedia().catch(() => setError('Camera and microphone access is required.'))}
+      onRoomCodeChange={(value) => setRoomInput(normalizeRoomInput(value))}
+      mediaBlocked={mediaBlocked}
+      codeInvalid={error === CODE_ERROR && !ROOM_CODE_PATTERN.test(roomInput)}
+      blockedAction={blockedAction}
+      onContinueWithoutMicrophone={() => { if (blockedAction) void enterRoom(blockedAction, true); }}
+      onPreview={() => void prepareMedia().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : mediaErrorMessage(cause)))}
       onToggleMic={toggleMic}
       onToggleCamera={toggleCamera}
       onOpenSettings={openSettings}
@@ -1230,6 +1312,7 @@ function MeetingSurface(props: {
   captionAnnouncerRef: React.RefObject<CaptionAnnouncements | null>;
   captionsEnabled: boolean;
   captionPaused: boolean;
+  listenOnly: boolean;
   transcription: TranscriptionView;
   messages: ChatMessage[];
   files: Record<string, SharedFile>;
@@ -1252,7 +1335,11 @@ function MeetingSurface(props: {
   onOpenSettings(): void;
   onToggleCaptions(): void;
   onRetryCaptions(): void;
-  onCopy(): void;
+  onCopy(): Promise<boolean>;
+  onDismissError(): void;
+  roomIndicator: ReactNode;
+  fileError: string | null;
+  onDismissFileError(): void;
   onLeave(): void;
 }): ReactNode {
   const participants = Object.values(props.participants);
@@ -1286,6 +1373,17 @@ function MeetingSurface(props: {
       );
     }),
   ];
+  // Not tied to this participant's own caption setting: it also carries everyone else's speech.
+  const stageCaption = <StageCaption grid={!props.whiteboardOpen && !presentation}
+    hint={props.listenOnly && !props.reconnecting ? 'You are listening only. When others have captions on, their words appear here.' : null}
+    notice={props.captionsEnabled && !props.captionPaused && !props.reconnecting ? props.transcription.error?.message ?? null : null}
+    captions={[
+      { id: SELF, name: 'You', seat: 0 },
+      ...participants.map((participant) => ({ id: participant.identity.peerId, name: participant.identity.name, seat: participant.seat })),
+    ].flatMap(({ id, name, seat }) => {
+      const caption = props.captions[id];
+      return caption ? [{ name, color: threadColor(seat).hex, caption }] : [];
+    })} />;
   return (
     <main className="meeting-shell">
       <CaptionAnnouncer ref={props.captionAnnouncerRef} />
@@ -1296,6 +1394,7 @@ function MeetingSurface(props: {
         transcription={props.transcription}
         captionsEnabled={props.captionsEnabled}
         captionPaused={props.captionPaused}
+        listenOnly={props.listenOnly}
         reconnecting={props.reconnecting}
         roomRestored={props.roomRestored}
         onToggleCaptions={props.onToggleCaptions}
@@ -1307,22 +1406,23 @@ function MeetingSurface(props: {
       <div className="meeting-body">
         <section className="meeting-stage">
           {props.whiteboardOpen ? (
-            <><div id="meeting-whiteboard"><Whiteboard store={props.whiteboard} onApi={props.onWhiteboardApi} /></div><div className="whiteboard-video-strip">{tiles}</div></>
+            <><div id="meeting-whiteboard"><Whiteboard store={props.whiteboard} onApi={props.onWhiteboardApi} /></div>{stageCaption}<div className="whiteboard-video-strip">{tiles}</div></>
           ) : presentation ? (
             <div className="stage-presentation">
-              <div className="stage-presentation__screen">
-                <VideoTile name={presentation.name} stream={presentation.stream} muted={false} cameraOff={false} local={presentation.local} presentation />
-              </div>
+              <PresentationStage name={presentation.name} stream={presentation.stream} local={presentation.local} caption={stageCaption} />
+              {stageCaption}
               <div className="stage-presentation__strip">{tiles}</div>
             </div>
           ) : (
-            <div className="video-grid" data-count={Math.min(tiles.length, 8)}>{tiles}</div>
+            <><div className="video-grid" data-count={Math.min(tiles.length, 8)}>{tiles}</div>{stageCaption}</>
           )}
-          {props.error && !props.reconnecting && <ErrorNotice message={props.error} />}
+          {participants.length === 0 && !props.whiteboardOpen && !presentation && !props.reconnecting && <InvitePrompt onCopy={props.onCopy} />}
+          {props.error && !props.reconnecting && <ErrorNotice message={props.error} onDismiss={props.onDismissError} />}
           <div className="meeting-footer">
             <MeetingControls
               whiteboardOpen={props.whiteboardOpen}
               onToggleWhiteboard={props.onToggleWhiteboard}
+              listenOnly={props.listenOnly}
               micEnabled={props.micEnabled}
               cameraEnabled={props.cameraEnabled}
               sharingScreen={Boolean(props.screenStream)}
@@ -1340,6 +1440,9 @@ function MeetingSurface(props: {
           noticeActions={props.noticeActions}
           autoReminders={props.autoReminders}
           privateNotices={props.privateNotices}
+          roomIndicator={props.roomIndicator}
+          fileError={props.fileError}
+          onDismissFileError={props.onDismissFileError}
           tab={props.panelTab}
           onTabChange={props.onPanelTab}
           messages={props.messages}
@@ -1384,6 +1487,19 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+
+class MediaBlockedError extends Error {}
+
+function mediaErrorMessage(cause: unknown): string {
+  const name = cause instanceof Error || cause instanceof DOMException ? cause.name : '';
+  if (name === 'NotAllowedError') return 'Microphone access is blocked. Allow it for this site in your browser settings, then try again.';
+  if (name === 'NotFoundError') return 'No microphone was found. Connect one, then try again.';
+  return 'The microphone could not start. Close other apps that use it, then try again.';
+}
+
+function normalizeRoomInput(value: string): string {
+  return value.toUpperCase().slice(0, 6);
+}
 
 /** Reads `?room=CODE` from an invite link; anything malformed is ignored. */
 function readRoomCodeFromUrl(): string {

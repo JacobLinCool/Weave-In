@@ -107,6 +107,8 @@ describe('MeetingRoom Durable Object', () => {
     expect(response.headers.get('Permissions-Policy')).toContain('display-capture=(self)');
     const policy = response.headers.get('Content-Security-Policy');
     expect(policy).toContain("script-src 'self'");
+    // Before the app has loaded, the landing form must never put names or room codes in the URL.
+    expect(policy).toContain("form-action 'none'");
     expect(policy).toContain("img-src 'self' data: blob:");
     expect(policy).toContain("object-src 'none'");
     expect(policy).not.toContain("'unsafe-eval'");
@@ -468,7 +470,7 @@ describe('transcription token endpoint', () => {
     ['RATE_LIMIT_UNAVAILABLE', tokenEnv({ limit: async () => { throw new Error('limiter unavailable'); } }),
       'Speech transcription is temporarily unavailable. Please try again.'],
     ['TOKEN_SERVICE_UNAVAILABLE', tokenEnv(allowingRateLimiter(), { GEMINI_API_KEY: undefined }),
-      'Speech transcription is unavailable: no provider is configured.'],
+      'Captions are unavailable right now. Talking and chat still work.'],
   ] as const)('uses the Worker error %s to show the correct client message', async (code, env, message) => {
     const provision = vi.fn<typeof fetch>();
     const response = await issueTranscriptionToken(tokenRequest(), env, provision);

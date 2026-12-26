@@ -17,6 +17,8 @@ function Evidence({ notice }: { notice: PrivateNotice }) {
   );
 }
 
+const NOTICE_STATUS: Record<PrivateNotice['status'], string> = { active: 'Active', dismissed: 'Dismissed', expired: 'Expired', replaced: 'Replaced' };
+
 export interface NoticeActions { onSpeak?: ((text: string) => Promise<void>) | undefined; onDiscuss?: ((text: string) => Promise<void>) | undefined }
 export function PrivateNoticeToast({ store, onHistory, ...actions }: { store: PrivateNotices; onHistory(): void } & NoticeActions) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -54,16 +56,17 @@ function TimedNotice({
     const update = () => {
       const bounds = stage.getBoundingClientRect();
       const box = element.getBoundingClientRect();
+      const header = document.querySelector('.room-top')?.getBoundingClientRect();
       const footer = stage.querySelector('.meeting-footer')?.getBoundingClientRect();
       let bottom = Math.min(footer?.top ?? bounds.bottom, window.innerHeight) - 12;
-      const obstacles = [...stage.querySelectorAll('.tile-caption, .error-notice')]
+      const obstacles = [...stage.querySelectorAll('.tile-caption, .stage-caption p, .error-notice')]
         .map((e) => e.getBoundingClientRect())
         .filter((r) => r.width && r.height && r.right > box.left && r.left < box.right)
         .sort((a, b) => b.bottom - a.bottom);
       for (const obstacle of obstacles) {
         if (bottom > obstacle.top && bottom - box.height < obstacle.bottom) bottom = obstacle.top - 8;
       }
-      const next = { bottom: bounds.bottom - bottom, fits: bottom - box.height >= Math.max(bounds.top, 0) + 8 };
+      const next = { bottom: bounds.bottom - bottom, fits: bottom - box.height >= Math.max(bounds.top, header?.bottom ?? 0) + 8 };
       setPosition((old) => (old.bottom === next.bottom && old.fits === next.fits ? old : next));
     };
     const resize = new ResizeObserver(update);
@@ -113,6 +116,7 @@ function TimedNotice({
         <button
           type="button"
           aria-label="Collapse reminder"
+          className="private-notice-link"
           onClick={() => {
             focusActiveTab();
             store.collapse(notice.id);
@@ -130,6 +134,7 @@ function TimedNotice({
       <div className="private-notice-actions">
         <button
           type="button"
+          className="private-notice-link"
           onClick={() => {
             store.markRead([notice.id]);
             onHistory();
@@ -140,6 +145,7 @@ function TimedNotice({
         </button>
         <button
           type="button"
+          className="private-notice-link"
           onClick={() => {
             focusActiveTab();
             store.collapse(notice.id);
@@ -165,6 +171,7 @@ function ReminderActions({ notice, onSpeak, onDiscuss }: { notice: PrivateNotice
       {onSpeak && <button type="button" disabled={busy} onClick={() => void run(onSpeak)}>Speak for me</button>}
       {onDiscuss && <button type="button" disabled={busy} onClick={() => void run(onDiscuss)}>Discuss privately</button>}
     </div>
+    {onSpeak && <p className="private-notice-hint">“Speak for me”: Muse reads this text aloud to everyone.</p>}
     {error && <p role="alert">{error}</p>}
   </>;
 }
@@ -188,13 +195,13 @@ export function PrivateNoticeHistory({ store, monitor, ...actions }: { store: Pr
             <time dateTime={new Date(notice.at).toISOString()}>
               {new Date(notice.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </time>
-            <span>{notice.status}</span>
+            <span>{NOTICE_STATUS[notice.status]}</span>
           </header>
           <p>{notice.text}</p>
           <Evidence notice={notice} />
           <ReminderActions notice={notice} {...actions} />
           {notice.status === 'active' && (
-            <button type="button" onClick={() => store.dismiss(notice.id)}>
+            <button type="button" className="private-notice-link" onClick={() => store.dismiss(notice.id)}>
               Dismiss
             </button>
           )}

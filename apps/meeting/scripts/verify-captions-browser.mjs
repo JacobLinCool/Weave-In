@@ -21,6 +21,8 @@ const browser = await chromium.launch({
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE,
 });
+// Phones show the latest caption on one line instead of on each tile.
+const CAPTION = '[data-testid="tile-caption"]:visible, [data-testid="stage-caption"]:visible';
 const results = [];
 const status = (page) => page.locator('.caption-status');
 const waitText = (page, selector, text) => page.locator(selector).filter({ hasText: text }).first().waitFor();
@@ -49,7 +51,9 @@ const layout = (page) => page.evaluate(() => {
     const notice = document.querySelector(selector)?.getBoundingClientRect();
     if (!notice || notice.width <= 1) return 0;
     return [...document.querySelectorAll('.video-tile, .side-panel__tabs')].reduce((area, item) => {
-      const rect = item.getBoundingClientRect();
+      // The header is sticky: content scrolling beneath it is not covered by the notice at its own position.
+      const { left, right, top, bottom } = item.getBoundingClientRect();
+      const rect = { left, right, top: top + scrollY, bottom: bottom + scrollY };
       return area + Math.max(0, Math.min(notice.right, rect.right) - Math.max(notice.left, rect.left)) *
         Math.max(0, Math.min(notice.bottom, rect.bottom) - Math.max(notice.top, rect.top));
     }, 0);
@@ -76,7 +80,16 @@ async function captureViewport(page, row, state) {
       return { left, top, right, bottom, hit: el.contains(hit) };
     };
     const selector = '.caption-status, .room-connection, #caption-problem-detail, .caption-problem button, .meeting-controls, .side-panel__tabs, .side-panel__tabs button';
-    const controls = [...document.querySelectorAll(selector)].map(el => {
+    // One notice row: a caption problem replaces the healthy status, and a lost room replaces the caption detail.
+    const shown = el => { const { width, height } = el.getBoundingClientRect(); return width > 1 && height > 1; };
+    const room = document.querySelector('.room-connection:is(.is-reconnecting, .is-restored)');
+    const problem = document.querySelector('.caption-problem');
+    const retry = problem?.querySelector('button');
+    const noticeShown = room ? shown(room) && (!retry || shown(retry)) :
+      problem ? shown(problem.querySelector('#caption-problem-detail')) || [...document.querySelectorAll('.stage-caption p')].some(shown) : shown(document.querySelector('.room-connection-row'));
+    // Only the notices trade places; every other control must stay on screen.
+    const controls = [...document.querySelectorAll(selector)]
+      .filter(el => !el.matches('.room-connection, #caption-problem-detail') || shown(el)).map(el => {
       const range = document.createRange();
       range.selectNodeContents(el);
       const box = bounds(el);
@@ -89,11 +102,12 @@ async function captureViewport(page, row, state) {
       };
     });
     const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-    const notices = [...document.querySelectorAll('.caption-problem, .room-connection')].map(bounds);
+    const notices = [...document.querySelectorAll('.caption-problem, .room-connection')].filter(shown).map(bounds);
     const stage = bounds(document.querySelector('.video-grid'));
     const tabs = bounds(document.querySelector('.side-panel__tabs'));
     return {
-      scrollY, width: innerWidth, height: innerHeight, stage, tabs, controls,
+      scrollY, width: innerWidth, height: innerHeight, stage, tabs, controls, noticeShown,
+      retryCoversCaptions: Boolean(retry) && shown(retry) && overlap(bounds(retry), bounds(document.querySelector('.caption-status'))),
       overlaps: notices.some(notice => overlap(notice, stage) || overlap(notice, tabs)) ||
         (notices.length === 2 && overlap(notices[0], notices[1])),
     };
@@ -103,7 +117,9 @@ async function captureViewport(page, row, state) {
   if (viewportTabs ? expectViewportFixes : expectSetupRetryFixes) {
     assert.equal(snapshot.scrollY, 0, state);
     assert.equal(snapshot.overlaps, false, state);
-    if (state !== 'translated-both-notices') {
+    assert.equal(snapshot.retryCoversCaptions, false, `${state}: Retry and Captions are separate targets`);
+    assert.equal(snapshot.noticeShown, true, `${state}: the relevant notice is visible`);
+    if (!state.startsWith('translated-')) {
       assert.equal(snapshot.stage.top, row.viewports.disabled.stage.top, state);
       assert.equal(snapshot.stage.bottom, row.viewports.disabled.stage.bottom, state);
     }
@@ -436,6 +452,8 @@ async function journey(width, height) {
     await status(host.page).waitFor();
     await page.goto(host.page.url());
     const field = page.getByRole('textbox', { name: 'Display name' });
+    // The prerendered form has no invitation; wait for the app before typing.
+    await page.getByTestId('invite-note').waitFor();
     await field.waitFor();
     row.inviteFocus = await focused(page);
     await page.keyboard.type('Jun Test');
@@ -469,16 +487,16 @@ async function journey(width, height) {
     const beforeInterims = await page.evaluate(() => window.__measure.live.length);
     for (const text of ['We', 'We can', 'We can check']) {
       send(guest, text);
-      await waitText(page, '[data-testid="tile-caption"]', text);
-      await waitText(host.page, '[data-testid="tile-caption"]', text);
+      await waitText(page, CAPTION, text);
+      await waitText(host.page, CAPTION, text);
     }
     row.interimLive = await page.evaluate(index => window.__measure.live.slice(index), beforeInterims);
     const sent = performance.now();
     send(guest, 'We can check the demo.', true);
-    await waitText(host.page, '[data-testid="tile-caption"]', 'We can check the demo.');
+    await waitText(host.page, CAPTION, 'We can check the demo.');
     row.remoteCaptionMs = Math.round(performance.now() - sent);
     send(guest, 'I will bring the notes.', true);
-    await waitText(page, '[data-testid="tile-caption"]', 'I will bring the notes.');
+    await waitText(page, CAPTION, 'I will bring the notes.');
     await page.waitForTimeout(1_150);
     row.captionLive = (await page.evaluate(() => window.__measure.live)).filter(entry =>
       /We can check the demo\.|I will bring the notes\./.test(entry.text));
@@ -487,12 +505,12 @@ async function journey(width, height) {
     if (setupRetry) await captureViewport(page, row, 'on');
 
     send(guest, 'This partial will be cleared.');
-    await waitText(page, '[data-testid="tile-caption"]', 'This partial will be cleared.');
+    await waitText(page, CAPTION, 'This partial will be cleared.');
     const recoveryStart = performance.now();
     await guest.service.at(-1).close({ code: 1011, reason: 'Synthetic disruption' });
     await page.waitForFunction(() => document.querySelector('.caption-status').textContent !== 'Captions on');
     row.speechRecovery = await status(page).innerText();
-    row.staleInterimDuringReconnect = await page.getByTestId('tile-caption')
+    row.staleInterimDuringReconnect = await page.locator(CAPTION)
       .filter({ hasText: 'This partial will be cleared.' }).count();
     row.speechRecoveryLayout = await layout(page);
     await page.screenshot({ path: `${output}/${width}-captions-reconnecting.png` });
@@ -600,7 +618,7 @@ async function journey(width, height) {
       assert.match(row.speechRecovery, /Captions reconnecting/);
       assert.equal(row.staleInterimDuringReconnect, 0);
       assert.match(row.roomRecovery, /Room connection interrupted/);
-      assert.match(row.unavailable, /no provider is configured/);
+      assert.match(row.unavailable, /Captions are unavailable right now/);
       assert.equal(row.tokenRequestsWhileDisabled, 0);
       assert.match(row.awaitingToken, /Captions starting/);
       for (const snapshot of [row.normalLayout, row.speechRecoveryLayout, row.unavailableLayout]) {
@@ -655,7 +673,7 @@ async function verifyConcurrentDisconnect(guest, host, row) {
   const { page } = guest;
   const partial = 'This unfinished sentence must not linger.';
   send(host, partial);
-  const tile = page.getByTestId('tile-caption').filter({ hasText: partial });
+  const tile = page.locator(CAPTION).filter({ hasText: partial });
   const interim = page.getByTestId('transcript-list').getByText(partial, { exact: true });
   await tile.waitFor();
   await interim.waitFor();
@@ -709,47 +727,52 @@ async function verifyConcurrentDisconnect(guest, host, row) {
   row.authorizationRefresh.recovered = true;
 }
 
+const GERMAN = {
+  '.room-connection': 'Die Verbindung zum Meeting wurde unterbrochen. Die Verbindung wird automatisch wiederhergestellt.',
+  '#caption-problem-detail': 'Die Spracherkennung ist momentan nicht verfügbar. Bitte versuchen Sie erneut, die Untertitel zu aktivieren.',
+  '.caption-problem button': 'Untertitel erneut versuchen',
+  '.caption-status > span': 'Untertitel nicht verfügbar',
+  '.side-panel__tabs button:nth-child(2)': 'Gesprächsprotokoll',
+};
+async function withGerman(page, selectors, action) {
+  await page.evaluate(({ translations, selectors }) => {
+    const original = selectors.map(selector => {
+      const el = document.querySelector(selector);
+      if (!el) throw new Error(`Missing notice to translate: ${selector}`);
+      const text = [...(el.querySelector('span') ?? el).childNodes].find(node => node.nodeType === Node.TEXT_NODE);
+      const value = text.data;
+      text.data = translations[selector];
+      return [text, value];
+    });
+    const language = document.documentElement.lang;
+    document.documentElement.lang = 'de';
+    window.__restoreTranslations = () => {
+      for (const [text, value] of original) text.data = value;
+      document.documentElement.lang = language;
+    };
+  }, { translations: GERMAN, selectors });
+  try { await action(); } finally { await page.evaluate(() => window.__restoreTranslations()); }
+}
+
 async function verifyTranslatedNotices(guest, row) {
   const { page } = guest;
+  const common = ['.caption-status > span', '.side-panel__tabs button:nth-child(2)'];
+  // An earlier reconnect can still be showing its brief confirmation.
+  await page.locator('.room-connection.is-restored').waitFor({ state: 'detached' });
+  await withGerman(page, ['#caption-problem-detail', '.caption-problem button', ...common],
+    () => captureViewport(page, row, 'translated-caption-problem'));
   guest.holdRoom();
   try {
     await page.evaluate(() => window.__roomConnections.at(-1).close(4000, 'Synthetic signaling disruption'));
     await waitText(page, '.room-connection', 'Reconnecting automatically');
     await captureViewport(page, row, 'both-notices');
-    await page.evaluate(() => {
-      window.__measure.marks.push({ name: 'apply-german-text', at: performance.now() });
-      const translations = {
-        '.room-connection': 'Die Verbindung zum Meeting wurde unterbrochen. Die Verbindung wird automatisch wiederhergestellt.',
-        '#caption-problem-detail': 'Die Spracherkennung ist momentan nicht verfügbar. Bitte versuchen Sie erneut, die Untertitel zu aktivieren.',
-        '.caption-problem button': 'Untertitel erneut versuchen',
-        '.caption-status > span': 'Untertitel nicht verfügbar',
-        '.side-panel__tabs button:nth-child(2)': 'Gesprächsprotokoll',
-      };
-      const original = Object.entries(translations).map(([selector, value]) => {
-        const el = document.querySelector(selector);
-        const text = [...(el.querySelector('span') ?? el).childNodes].find(node => node.nodeType === Node.TEXT_NODE);
-        const originalValue = text.data;
-        text.data = value;
-        return [text, originalValue];
-      });
-      const language = document.documentElement.lang;
-      document.documentElement.lang = 'de';
-      window.__restoreTranslations = () => {
-        window.__measure.marks.push({ name: 'restore-english-text', at: performance.now() });
-        for (const [text, value] of original) text.data = value;
-        document.documentElement.lang = language;
-      };
-    });
-    try {
+    await withGerman(page, ['.room-connection', ...common], async () => {
       await captureViewport(page, row, 'translated-both-notices');
-      if (expectViewportFixes) {
-        const tab = page.getByRole('tab', { name: /^Gesprächsprotokoll\s*3$/ });
-        assert.equal(await tab.count(), 1, 'The translated tab name includes its count');
-        assert.equal(await tab.getAttribute('aria-selected'), 'true');
-      }
-    } finally {
-      await page.evaluate(() => window.__restoreTranslations());
-    }
+      if (!expectViewportFixes) return;
+      const tab = page.getByRole('tab', { name: /^Gesprächsprotokoll\s*3$/ });
+      assert.equal(await tab.count(), 1, 'The translated tab name includes its count');
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+    });
   } finally {
     guest.releaseRoom();
   }
@@ -860,7 +883,9 @@ async function verifySetupRetries(guest, host, row) {
 try {
   const sizes = viewportTrace ? [[320, 700]] : [[1440, 900], [390, 844], [320, 700]];
   if (viewportTabs && !viewportTrace) sizes.push([375, 667]);
-  for (const [width, height] of sizes) await journey(width, height);
+  // Optional subset, so separate sizes can run side by side: VIEWPORT_WIDTHS=390,320
+  const widths = process.env.VIEWPORT_WIDTHS?.split(',').map(Number);
+  for (const [width, height] of sizes.filter(([width]) => !widths || widths.includes(width))) await journey(width, height);
 } finally {
   await browser.close();
   await writeFile(`${output}/results.json`, JSON.stringify({ mode, browser: browser.version(), results }, null, 2) + '\n');
